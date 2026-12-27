@@ -8,15 +8,25 @@
  * reach the composite — only the committed `detail` prop paints.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TimelineDetail } from "../../../api/types";
+import type { MediaProxy, TimelineDetail } from "../../../api/types";
+import { apiFetch, listMediaProxies } from "../../../api/client";
+import { commitCommand } from "../../../api/commands";
 import { useApp } from "../../../stores/appStore";
 import { fmtTc } from "../timelineMath";
+import { fmtBytes } from "../BackupsPage";
 import { AudioPreviewEngine } from "../audioPreview";
 import {
   PreviewCoordinator, type FidelityLabel, type PreviewState,
 } from "./coordinator";
 import { PreviewTransport, type TransportState } from "./transport";
 import type { Ctx2d } from "./compositor";
+
+/** P-3 — fixed profile menu (mirrors backend proxy.PROFILES). */
+const PROXY_PROFILES = [
+  { id: "p540", label: "540p" },
+  { id: "p720", label: "720p" },
+  { id: "p1080", label: "1080p" },
+];
 
 export interface PreviewPlayerProps {
   detail: TimelineDetail;
@@ -52,6 +62,14 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
   const [canvasPx, setCanvasPx] = useState({ w: 0, h: 0 });
   const editFrame = useApp((s) => s.editFrame);
   const setEditFrame = useApp((s) => s.setEditFrame);
+  const proxyProfile = useApp((s) => s.previewProxyProfile);
+  const setProxyProfile = useApp((s) => s.setPreviewProxyProfile);
+  const jobs = useApp((s) => s.jobs);
+  const [proxies, setProxies] = useState<MediaProxy[]>([]);
+  const [proxyStorage, setProxyStorage] = useState<
+    { used: number; quota: number } | null>(null);
+  const [proxyPanel, setProxyPanel] = useState(false);
+  const [proxyErr, setProxyErr] = useState<string | null>(null);
 
   const getEngine = useCallback((): AudioPreviewEngine | null => {
     if (engine) return engine();
@@ -79,6 +97,85 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
     return transportRef.current;
   }, [coord, detail, projectId, getEngine, setEditFrame]);
 
+  /* P-3 — proxy rows for the selector + panel. Fetched on attach and
+   * re-pulled when a proxy-lane job changes STATE (progress ticks ride
+   * the jobs store directly — a refetch per tick would be chatty). */
+  const refreshProxyRows = useCallback(async () => {
+    try {
+      const r = await listMediaProxies(projectId);
+      setProxies(r.proxies);
+      setProxyStorage(
+        r.used_bytes != null && r.quota_bytes != null
+          ? { used: r.used_bytes, quota: r.quota_bytes } : null);
+      const c = coordRef.current;
+      if (c) {
+        await c.refreshProxies(r.proxies);
+        void c.requestFrame(useApp.getState().editFrame);
+      }
+    } catch (e) {
+      setProxyErr((e as Error).message);
+    }
+  }, [projectId]);
+
+  const proxyJobSig = Object.values(jobs)
+    .filter((j) => j.adapter_id === "ops.asset.proxy")
+    .map((j) => `${j.id}:${j.status}`).join("|");
+  const sigSeen = useRef(false);
+  useEffect(() => {
+    if (!sigSeen.current) { sigSeen.current = true; return; }
+    void refreshProxyRows();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proxyJobSig]);
+
+  /* Deletes commit synchronously (no job) — every governed commit
+   * bumps the project revision, so it is the honest refresh trigger
+   * that also covers proxy-lane mutations outside job tracking. */
+  const projectRev = useApp(
+    (s) => s.currentProject()?.revision ?? 0);
+  useEffect(() => {
+    void refreshProxyRows();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectRev]);
+
+  /* P-3 — representation switching: the store selection is pushed into
+   * the coordinator; pooled sources recycle and the SAME logical
+   * timeline frame repaints (frame/geometry identity unchanged). */
+  useEffect(() => {
+    const c = coord();
+    c.setSourceProfile(proxyProfile);
+    void c.requestFrame(useApp.getState().editFrame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proxyProfile]);
+
+  const onSourceChange = (v: string) => {
+    const t = transportRef.current;
+    if (t && t.state === "playing") setEditFrame(t.pause());
+    setProxyProfile(v === "original" ? null : v);
+  };
+
+  const proxyAction = async (fn: () => Promise<unknown>) => {
+    setProxyErr(null);
+    try {
+      await fn();
+      await refreshProxyRows();
+    } catch (e) {
+      setProxyErr((e as Error).message);
+    }
+  };
+  const revisionOf = () =>
+    useApp.getState().currentProject()?.revision ?? 0;
+  const onProxyGenerate = (assetId: string, profile: string,
+                           regen: boolean) =>
+    void proxyAction(() => commitCommand(projectId, revisionOf(),
+      "asset.proxy.generate",
+      { asset_id: assetId, profile, regenerate: regen }));
+  const onProxyDelete = (proxyId: string) =>
+    void proxyAction(() => commitCommand(projectId, revisionOf(),
+      "asset.proxy.delete", { proxy_id: proxyId }));
+  const onProxyCancel = (jobId: string) =>
+    void proxyAction(() =>
+      apiFetch(`/api/jobs/${jobId}/cancel`, { method: "POST" }));
+
   /* Attach whenever the committed detail identity or revision changes —
    * the coordinator binds the exact revision; obsolete work is dropped
    * by its generation. */
@@ -97,6 +194,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
         cv2.height = c.canvasSize.h;
         void c.requestFrame(useApp.getState().editFrame);
       }
+      void refreshProxyRows();
     });
     return () => {
       transportRef.current?.dispose();
@@ -136,6 +234,25 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
 
   const badge = STATE_BADGE[state];
   const end = coord().programEndFrames;
+
+  /* P-3 — video assets used by this timeline (the only proxy-eligible
+   * set) and the honest per-profile availability counts for the
+   * selector labels. */
+  const assetMeta = coordRef.current?.assetMeta ?? {};
+  const videoAssetIds = [...new Set(
+    detail.clips.map((c) => c.source_asset_id)
+      .filter((id) => assetMeta[id]?.kind === "video"))];
+  const profileStatus = (pid: string): string => {
+    if (!videoAssetIds.length) return "";
+    const ready = videoAssetIds.filter((id) =>
+      proxies.some((p) => p.asset_id === id && p.profile === pid
+        && p.status === "ready" && p.file_url)).length;
+    const busy = videoAssetIds.some((id) =>
+      proxies.some((p) => p.asset_id === id && p.profile === pid
+        && p.status === "generating"));
+    return `${ready}/${videoAssetIds.length}`
+      + (busy ? " · generating" : "");
+  };
 
   /* External scrub coherence (Package D shared playhead): the ruler,
    * Guided Edit stepper and Animation keyframe nav all move editFrame
@@ -196,6 +313,29 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
             {diags.length} notice{diags.length === 1 ? "" : "s"}
           </span>
         )}
+        {videoAssetIds.length > 0 && (
+          <>
+            <select aria-label="Preview source"
+              data-testid="preview-source"
+              className="rounded border border-line bg-panel px-1 py-0.5 text-[10px] text-muted"
+              value={proxyProfile ?? "original"}
+              onChange={(e) => onSourceChange(e.target.value)}
+              title="Decoded representation for the interactive preview. Final export always uses original media.">
+              <option value="original">Original</option>
+              {PROXY_PROFILES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {`Proxy ${p.label} — ${profileStatus(p.id)}`}
+                </option>
+              ))}
+            </select>
+            <button data-testid="proxy-panel-toggle"
+              onClick={() => setProxyPanel((v) => !v)}
+              className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted hover:text-fg"
+              title="Source-proxy lifecycle: generate, monitor, cancel, regenerate, delete">
+              proxies
+            </button>
+          </>
+        )}
       </div>
       <div className="mt-2 flex justify-center bg-black/60 rounded overflow-hidden">
         {canvasPx.w > 0 ? (
@@ -212,7 +352,96 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
         <span className="ml-2 hidden sm:inline">
           — decoded committed frames; pending edits are not shown
         </span>
+        {proxyProfile && (
+          <span className="ml-2 text-amber" data-testid="proxy-note">
+            — proxy {proxyProfile} selected; export uses originals
+          </span>
+        )}
       </div>
+      {proxyPanel && (
+        <div className="mt-2 rounded border border-line bg-black/20 p-2"
+          data-testid="proxy-panel">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-[10px] text-muted">
+              Source proxies — regenerable preview media; excluded from
+              backups, timeline data and final export.
+            </span>
+            {proxyStorage && (
+              <span className="text-[10px] text-faint"
+                data-testid="proxy-storage">
+                {fmtBytes(proxyStorage.used)} / {fmtBytes(proxyStorage.quota)} cap
+              </span>
+            )}
+          </div>
+          {proxyErr && (
+            <div className="mb-1 text-[10px] text-red"
+              data-testid="proxy-error">{proxyErr}</div>)}
+          {videoAssetIds.length === 0 && (
+            <div className="text-[10px] text-faint">
+              No video assets in this timeline.</div>)}
+          {videoAssetIds.map((aid) => (
+            <div key={aid} className="mb-1"
+              data-testid={`proxy-asset-${aid.slice(-6)}`}>
+              <div className="text-[10px] text-fg">
+                {assetMeta[aid]?.name ?? aid}
+              </div>
+              {PROXY_PROFILES.map((p) => {
+                const row = proxies.find(
+                  (r) => r.asset_id === aid && r.profile === p.id);
+                const job = row?.job_id ? jobs[row.job_id] : undefined;
+                const active = !!job && (job.status === "queued"
+                  || job.status === "running");
+                return (
+                  <div key={p.id}
+                    className="ml-2 flex flex-wrap items-center gap-2 py-0.5 text-[10px]">
+                    <span className="w-28 text-muted">
+                      {p.label}{p.id === "p720" ? " · recommended" : ""}
+                    </span>
+                    <span className="w-44 text-faint"
+                      data-testid={
+                        `proxy-status-${aid.slice(-6)}-${p.id}`}>
+                      {row ? row.status : "none"}
+                      {row?.status === "ready" && row.byte_size != null
+                        ? ` · ${fmtBytes(row.byte_size)}` : ""}
+                      {row?.status === "ready" && row.width && row.height
+                        ? ` · ${row.width}×${row.height}` : ""}
+                      {active && job
+                        ? ` · ${Math.round((job.progress || 0) * 100)}%`
+                        : ""}
+                    </span>
+                    {active && job ? (
+                      <button
+                        onClick={() => onProxyCancel(job.id)}
+                        className="rounded border border-line px-1.5 py-0.5 text-muted hover:text-red">
+                        Cancel
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onProxyGenerate(aid, p.id, !!row)}
+                        className="rounded border border-line px-1.5 py-0.5 text-muted hover:text-teal"
+                        title={row
+                          ? "Regenerate (new generation job)"
+                          : "Generate (governed command)"}>
+                        {row ? "Regenerate" : "Generate"}
+                      </button>
+                    )}
+                    {row && !active && (
+                      <button
+                        onClick={() => onProxyDelete(row.id)}
+                        className="rounded border border-line px-1.5 py-0.5 text-muted hover:text-red">
+                        Delete
+                      </button>
+                    )}
+                    {row?.error && (
+                      <span className="text-[10px] text-red"
+                        title={row.error}>{row.error}</span>)}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

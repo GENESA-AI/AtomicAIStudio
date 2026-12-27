@@ -1,0 +1,194 @@
+{
+  "run": "p3run-1798339615887",
+  "checks": [
+    [
+      "generation is a job (governed path)",
+      true,
+      "job=687c4518-3d34-4643-856a-6565f3a82f7b"
+    ],
+    [
+      "proxy row ready + bound to the imported source sha",
+      true,
+      "ready sha=12004538"
+    ],
+    [
+      "proxy dims are the contract target (960×540 — never upscaled)",
+      true,
+      "960×540"
+    ],
+    [
+      "proxy blob serves authenticated video/mp4",
+      true,
+      "/api/projects/850c0891-521b-4bde-8c24-6416b28c0ae7/proxies/60861124-46b2-4f6f-9505-b178ed165308/file"
+    ],
+    [
+      "file route 200 + mp4 bytes",
+      true,
+      "200 video/mp4"
+    ],
+    [
+      "identical request dedups to verified reuse (no re-encode)",
+      true,
+      "{\"proxy_id\":\"60861124-46b2-4f6f-9505-b178ed165308\",\"reused\":true,\"sha256\":\"6384d0b8e330077f6b2cc5e7c1431d6503061f34187308584d9930889263a522\"}"
+    ],
+    [
+      "player attached (original mode)",
+      true,
+      "state=ready"
+    ],
+    [
+      "ORIGINAL: frame 20 → src idx 30 (in=10+cf20)",
+      true,
+      "idx=30"
+    ],
+    [
+      "original <video> element bound (p1-src, 1280 wide)",
+      true,
+      "{\"orig\":[1280,1280],\"proxy\":[]}"
+    ],
+    [
+      "source selector offers + accepts Proxy 540p",
+      true,
+      ""
+    ],
+    [
+      "logical timeline frame preserved across the switch",
+      true,
+      "0 → 0"
+    ],
+    [
+      "proxy <video> element bound (p1-px, 960 wide — real proxy decode)",
+      true,
+      "{\"orig\":[1280],\"proxy\":[960]}"
+    ],
+    [
+      "PROXY: frame 20 → src idx 30 — identical mapping",
+      true,
+      "idx=30"
+    ],
+    [
+      "PROXY: frame 0 → src idx 10",
+      true,
+      "idx=10"
+    ],
+    [
+      "PROXY: clip-boundary frame 99 → src idx 109",
+      true,
+      "idx=109"
+    ],
+    [
+      "PROXY: transform cf5 → idx 15 read at the shifted grid (+8/+20)",
+      true,
+      "idx=15"
+    ],
+    [
+      "canonical fit uses SOURCE geometry (1280×720, not proxy 960×540)",
+      true,
+      "{\"fittedW\":1280,\"fittedH\":720,\"canvasW\":1280}"
+    ],
+    [
+      "playback advances through proxy decode",
+      true,
+      "{\"ts\":\"playing\",\"frame\":32,\"eng\":\"playing\"}"
+    ],
+    [
+      "audio clock still the original-source engine",
+      true,
+      "eng=playing"
+    ],
+    [
+      "pause freezes the position",
+      true,
+      "32 → 32"
+    ],
+    [
+      "frame-step +1 lands exact proxy src idx 11",
+      true,
+      "idx=11"
+    ],
+    [
+      "seek(30) under proxy → src idx 40",
+      true,
+      "idx=40"
+    ],
+    [
+      "missing p1080 → refused op + diagnostic (no proxy element, no silent original)",
+      true,
+      "{\"ret\":20,\"refused\":true,\"diags\":\"2 notices\",\"pxEls\":0}"
+    ],
+    [
+      "refused placeholder painted (honest surface)",
+      true,
+      "px=32,36,48"
+    ],
+    [
+      "ORIGINAL restored: idx 30 + p1-src element",
+      true,
+      "idx=30 els={\"orig\":[1280,1280],\"proxy\":[]}"
+    ],
+    [
+      "panel delete control present (governed UI path)",
+      true,
+      "true"
+    ],
+    [
+      "delete removes the row (governed path)",
+      true,
+      "0 rows left"
+    ],
+    [
+      "deleted proxy reports missing — explicit selection required",
+      true,
+      "{\"refused\":true,\"diags\":\"2 notices\"}"
+    ]
+  ],
+  "proxy": {
+    "profile": "p540",
+    "row": {
+      "id": "60861124-46b2-4f6f-9505-b178ed165308",
+      "asset_id": "5a525631-82ab-4c4a-8037-88109f12da89",
+      "source_version_id": "23b4c766-37fc-4fb4-b282-ad0091774b57",
+      "source_sha256": "12004538efe96e2f95879520520f270bd0c38234a5a4c28a58900b09a385d481",
+      "profile": "p540",
+      "fingerprint": "83ff97500ac7bfab8b92a29f9d722fd0e168dcbc056647db3f60bf50f5f76ed7",
+      "status": "ready",
+      "proxy_sha256": "6384d0b8e330077f6b2cc5e7c1431d6503061f34187308584d9930889263a522",
+      "byte_size": 49228,
+      "width": 960,
+      "height": 540,
+      "fps": 24,
+      "duration_s": 5,
+      "codec": "h264",
+      "frames": 120,
+      "job_id": "687c4518-3d34-4643-856a-6565f3a82f7b",
+      "error": null,
+      "contract": {
+        "recipe": "sourceproxy/v1",
+        "codec": "h264",
+        "encoder": "libopenh264",
+        "container": "mp4",
+        "pix_fmt": "yuv420p",
+        "gop": 48,
+        "timestamp_policy": "pts-passthrough",
+        "orientation_policy": "bake-display-rotation",
+        "color_policy": "passthrough",
+        "audio_policy": "drop",
+        "alpha_policy": "refuse",
+        "target_w": 960,
+        "target_h": 540
+      },
+      "created_at": "2026-12-27T02:47:04.120459",
+      "updated_at": "2026-12-27T02:47:04.120469",
+      "file_url": "/api/projects/850c0891-521b-4bde-8c24-6416b28c0ae7/proxies/60861124-46b2-4f6f-9505-b178ed165308/file"
+    },
+    "job": {
+      "id": "687c4518-3d34-4643-856a-6565f3a82f7b",
+      "result": {
+        "proxy_id": "60861124-46b2-4f6f-9505-b178ed165308",
+        "reused": true,
+        "sha256": "6384d0b8e330077f6b2cc5e7c1431d6503061f34187308584d9930889263a522"
+      }
+    }
+  },
+  "drift": null
+}

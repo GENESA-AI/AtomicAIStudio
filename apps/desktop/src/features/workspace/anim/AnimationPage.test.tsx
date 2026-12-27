@@ -76,6 +76,8 @@ vi.mock("../../../stores/appStore", () => ({
     pendingEdit: EDIT.pending,
     editBatchDraft: EDIT.batchDraft,
     editGraphSel: EDIT.graphSel,
+    previewProxyProfile: null,
+    jobs: {},
     ...EDIT_ACTIONS,
   }),
 }));
@@ -92,6 +94,10 @@ import type { PendingEditProposal } from "../../../stores/appStore";
   pendingEdit: EDIT.pending,
   editBatchDraft: EDIT.batchDraft,
   editGraphSel: EDIT.graphSel,
+  previewProxyProfile: null,
+  jobs: {},
+  setEditFrame: EDIT_ACTIONS.setEditFrame,
+  setPreviewProxyProfile: () => undefined,
   ...EDIT_ACTIONS,
 });
 

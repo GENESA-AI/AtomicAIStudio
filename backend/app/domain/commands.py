@@ -25,6 +25,7 @@ from app.db.models import (
     CommandTransaction,
     CreativeCommand,
     GenerationJob,
+    MediaProxy,
     Project,
     ProjectRevision,
     PromptDraft,
@@ -68,6 +69,8 @@ SUPPORTED_COMMANDS = {
     # assets / jobs
     "asset.import", "asset.share", "asset.link", "asset.relink", "assets.verify",
     "asset.waveform",
+    # P-3 — governed source-proxy generation + deletion (derived media)
+    "asset.proxy.generate", "asset.proxy.delete",
     # C1.5 access bridge — user-driven external dispatch only
     "bridge.prepare", "bridge.launch", "bridge.import",
     "bridge.watch.scan", "bridge.watch.enable", "bridge.watch.disable",
@@ -278,6 +281,7 @@ JOB_COMMANDS = {
     "asset.relink": "ops.asset.relink",
     "assets.verify": "ops.assets.verify",
     "asset.waveform": "ops.asset.waveform",
+    "asset.proxy.generate": "ops.asset.proxy",
     "backup.export": "ops.backup.export",
     "backup.import": "ops.backup.import",
     "backup.restore": "ops.backup.restore",
@@ -394,6 +398,11 @@ def _summary(command_type: str, payload: dict) -> str:
         return "Verify asset files on disk"
     if command_type == "asset.waveform":
         return "Build waveform envelope for an audio asset"
+    if command_type == "asset.proxy.generate":
+        return (f"Generate a {(payload.get('profile') or 'p720')} "
+                "preview proxy for a video asset")
+    if command_type == "asset.proxy.delete":
+        return "Delete derived preview proxies"
     if command_type == "backup.export":
         return f"{payload.get('kind', 'backup').capitalize()} project to .atomicpkg"
     if command_type == "backup.import":
@@ -2043,6 +2052,61 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
                 422, "audio asset has no usable probe — a waveform "
                      "cannot be built for unmeasured or undecodable "
                      "audio")
+    if command_type == "asset.proxy.generate":
+        # P-3 — admission runs the same refusal matrix the job will
+        # apply; refuse at approval time, never silently at execution.
+        from app.domain import proxy as pxd
+        px_asset = session.get(Asset, payload.get("asset_id") or "")
+        if px_asset is None or px_asset.project_id != project.id:
+            raise CommandError(404, "asset not found in this project")
+        if px_asset.kind != "video":
+            raise CommandError(
+                422, f"proxies need a video asset — "
+                     f"'{px_asset.name}' is kind '{px_asset.kind}'")
+        prof = payload.get("profile") or pxd.DEFAULT_PROFILE
+        if prof not in pxd.PROFILES:
+            raise CommandError(
+                422, f"profile must be one of "
+                     f"{', '.join(sorted(pxd.PROFILES))}")
+        px_ver = session.get(
+            AssetVersion, px_asset.current_version_id)
+        px_probe = ((px_ver.media_json or {}).get("probe") or {}) \
+            if px_ver is not None else {}
+        reasons = pxd.admission(px_probe)
+        if reasons:
+            raise CommandError(422, "; ".join(reasons))
+        in_flight = session.execute(
+            select(func.count()).select_from(GenerationJob).where(
+                GenerationJob.project_id == project.id,
+                GenerationJob.adapter_id == "ops.asset.proxy",
+                GenerationJob.status.in_(("queued", "running")))
+        ).scalar() or 0
+        if in_flight >= pxd.MAX_QUEUED_JOBS:
+            raise CommandError(
+                409, f"{in_flight} proxy jobs already queued/running "
+                     f"— the per-project bound is {pxd.MAX_QUEUED_JOBS}")
+        if not payload.get("regenerate"):
+            from app.domain.media import binaries, supervise
+            from app.domain import timeline_export as _tx
+            ff = binaries.ffmpeg()
+            if ff is not None and px_probe.get("ok"):
+                try:
+                    contract = pxd.contract_for(
+                        px_ver.sha256, px_probe, prof,
+                        encoder=_tx.h264_encoder(ff["path"], supervise.run),
+                        toolchain=binaries.toolchain_info())
+                    fp = pxd.fingerprint(contract)
+                    existing_px = pxd.lookup(
+                        session, project.id, fp, px_ver.sha256)
+                    if existing_px is not None \
+                            and existing_px.status == "ready":
+                        warnings.append(
+                            "a ready proxy already matches this "
+                            "source+contract — commit reuses it")
+                except (ValueError, KeyError):
+                    pass  # toolchain resolution issues surface at commit
+    if command_type == "asset.proxy.delete":
+        _proxy_delete_rows(session, project, payload)
     # ---- M2: scenes / shots / cast / entity assets ----
     if command_type == "scene.create":
         if not (payload.get("title") or "").strip():
@@ -5690,6 +5754,15 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
                      "wait for the jobs to finish first")
         audit["before"]["name"] = project.name
         audit["before"]["status"] = project.status
+        # P-3 — drop this project's proxy lifecycle rows BEFORE the
+        # blob sweep: delete_row frees blobs no other reference holds
+        # while blobs shared with other projects' proxy rows survive.
+        # The rows would otherwise cascade and leak their blobs.
+        from app.domain import proxy as pxd
+        for _prow in session.execute(
+                select(MediaProxy).where(
+                    MediaProxy.project_id == project.id)).scalars().all():
+            pxd.delete_row(session, storage, _prow)
         # Hard delete: FK cascades remove child rows; blobs are immutable
         # and may still be referenced by duplicates/links — only
         # unreferenced files are unlinked.
@@ -5889,6 +5962,22 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("anim.preset."):
         _commit_anim_preset(session, project, command, command_type,
                             payload, audit)
+
+    elif command_type == "asset.proxy.delete":
+        # P-3 — governed deletion of derived proxies: lifecycle rows +
+        # unreferenced CAS blobs only. Original media is referenced by
+        # asset_versions and can never be removed by this path.
+        if storage is None:
+            raise CommandError(500, "storage unavailable")
+        from app.domain import proxy as pxd
+        rows = _proxy_delete_rows(session, project, payload)
+        audit["before"]["proxies"] = [pxd.out_dict(r) for r in rows]
+        deleted_ids = []
+        for row in rows:
+            deleted_ids.append(
+                pxd.delete_row(session, storage, row)["deleted_row"])
+        audit["after"]["proxies"] = []
+        audit["deleted_proxy_ids"] = deleted_ids
 
     elif parts:
         _commit_entity(session, project, command, parts[0], parts[1], payload, audit)
@@ -6387,6 +6476,28 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     return out
 
 
+def _proxy_delete_rows(session: Session, project: Project,
+                       payload: dict) -> list[MediaProxy]:
+    """Resolve the proxies a delete command targets — one row by id, or
+    every proxy row of one asset. Scoped to this project, always."""
+    pid = payload.get("proxy_id")
+    if pid:
+        row = session.get(MediaProxy, pid)
+        if row is None or row.project_id != project.id:
+            raise CommandError(404, "proxy not found in this project")
+        return [row]
+    aid = payload.get("asset_id")
+    if not aid:
+        raise CommandError(422, "proxy_id or asset_id is required")
+    rows = session.execute(
+        select(MediaProxy).where(
+            MediaProxy.project_id == project.id,
+            MediaProxy.source_asset_id == aid)).scalars().all()
+    if not rows:
+        raise CommandError(404, "no proxies recorded for this asset")
+    return list(rows)
+
+
 def _job_kind(command_type: str) -> str:
     return {
         "sim.gpu.work": "sim",
@@ -6408,6 +6519,7 @@ def _job_kind(command_type: str) -> str:
         "asset.relink": "relink",
         "assets.verify": "verify",
         "asset.waveform": "waveform",
+        "asset.proxy.generate": "proxy",
         "backup.export": "backup",
         "backup.import": "import",
         "backup.restore": "restore",
@@ -6497,6 +6609,37 @@ def _job_request(session: Session, project: Project, command_type: str,
             "profile": profile,
             "crf": payload.get("crf", tx.CRF_DEFAULT),
             "est_output_bytes": tx.est_output_bytes(edl, profile),
+        })
+        return req
+    if command_type == "asset.proxy.generate":
+        # P-3 — the versioned contract and derivation fingerprint are
+        # composed at commit (execution truth), never echoed from the
+        # preview payload: a stale preview can't smuggle an old source
+        # sha or a weakened contract.
+        from app.db import models as _m
+        from app.domain import proxy as pxd
+        from app.domain.media import binaries, supervise
+        from app.domain import timeline_export as tx2
+        px_asset = session.get(_m.Asset, payload.get("asset_id") or "")
+        px_ver = session.get(_m.AssetVersion, px_asset.current_version_id)
+        px_probe = (px_ver.media_json or {}).get("probe") or {}
+        profile = payload.get("profile") or pxd.DEFAULT_PROFILE
+        ff = binaries.ffmpeg()
+        if ff is None:
+            raise CommandError(
+                422, "ffmpeg unavailable — proxy generation needs the "
+                     "bundled toolchain")
+        contract = pxd.contract_for(
+            px_ver.sha256, px_probe, profile,
+            encoder=tx2.h264_encoder(ff["path"], supervise.run),
+            toolchain=binaries.toolchain_info())
+        req.update({
+            "profile": profile,
+            "source_version_id": px_ver.id,
+            "source_sha256": px_ver.sha256,
+            "fingerprint": pxd.fingerprint(contract),
+            "contract": contract,
+            "regenerate": bool(payload.get("regenerate")),
         })
         return req
     if command_type == "shot.generate":
@@ -7076,6 +7219,13 @@ def _delete_project_files(session: Session, project_id: str) -> None:
         row[0]
         for row in session.execute(select(AssetVersion.sha256).distinct()).all()
     }
+    # P-3 — proxy blobs referenced by surviving projects' lifecycle rows
+    # stay referenced too; a shared CAS blob must never be unlinked from
+    # under another project's proxy.
+    referenced.update(
+        row[0] for row in session.execute(
+            select(MediaProxy.proxy_sha256).where(
+                MediaProxy.proxy_sha256 != "").distinct()).all())
     orphans = session.execute(
         select(AssetFile).where(AssetFile.sha256.notin_(referenced))
     ).scalars().all()

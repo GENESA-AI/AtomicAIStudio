@@ -27,6 +27,7 @@ from app.db.models import (
     EntityRevision,
     GenerationJob,
     Location,
+    MediaProxy,
     Project,
     ProjectRevision,
     PromptDraft,
@@ -2867,6 +2868,89 @@ def waveform_level_slice(
         "sample_rate": doc["sample_rate"],
         "peaks": [ch[s:e] for ch in doc["peaks"]],
     }
+
+
+# ---------- P-3 — source media proxies (derived preview media) ------
+
+@api_router.get("/api/projects/{project_id}/proxies")
+def list_proxies(
+    request: Request, asset_id: str | None = None,
+    project: Project = Depends(get_project), db: Session = Depends(get_db),
+):
+    """P-3 — proxy lifecycle rows for one asset (or the whole project),
+    with honest status: 'ready' means the CAS blob exists AND the bound
+    source content still matches the asset's current version; 'stale' /
+    'missing' states surface explicitly. Also returns the profile menu
+    and the source's admission state so the UI can refuse honestly."""
+    from app.domain import proxy as pxd
+    q = select(MediaProxy).where(MediaProxy.project_id == project.id)
+    if asset_id:
+        asset = db.get(Asset, asset_id)
+        if asset is None or asset.project_id != project.id:
+            raise HTTPException(404, "asset not found in this project")
+        q = q.where(MediaProxy.source_asset_id == asset_id)
+    rows = db.execute(
+        q.order_by(MediaProxy.created_at.desc())).scalars().all()
+    storage = request.app.state.storage
+    out = []
+    for row in rows:
+        stale = pxd.is_stale(db, row)
+        d = pxd.out_dict(row, stale=stale)
+        if row.status == "ready" and not stale \
+                and pxd.verify_blob(db, storage, row.proxy_sha256) != "ok":
+            d["status"] = "missing"
+        d["file_url"] = (
+            f"/api/projects/{project.id}/proxies/{row.id}/file"
+            if row.status == "ready" and not stale
+            and d["status"] == "ready" else None)
+        out.append(d)
+    result: dict[str, Any] = {
+        "proxies": out,
+        "profiles": pxd.profiles_doc(),
+        "default_profile": pxd.DEFAULT_PROFILE,
+        "quota_bytes": pxd.project_quota(db, project),
+        "used_bytes": pxd.aggregate_bytes(db, project.id),
+    }
+    if asset_id:
+        asset = db.get(Asset, asset_id)
+        ver = db.get(AssetVersion, asset.current_version_id) \
+            if asset else None
+        probe = (ver.media_json or {}).get("probe") or {} if ver else {}
+        result["admission"] = {
+            "admitted": not pxd.admission(probe),
+            "reasons": pxd.admission(probe),
+        }
+    return result
+
+
+@api_router.get("/api/projects/{project_id}/proxies/{proxy_id}/file")
+def proxy_file(
+    request: Request, proxy_id: str,
+    project: Project = Depends(get_project), db: Session = Depends(get_db),
+):
+    """P-3 — serve one ready proxy's CAS blob as video/mp4. Refuses
+    honestly: not-ready, stale (source replaced) and missing blobs are
+    409/404 — the player must select explicitly, never escalate."""
+    from app.domain import proxy as pxd
+    row = db.get(MediaProxy, proxy_id)
+    if row is None or row.project_id != project.id:
+        raise HTTPException(404, "proxy not found in this project")
+    if row.status != "ready":
+        raise HTTPException(409, f"proxy is {row.status}, not ready")
+    if pxd.is_stale(db, row):
+        raise HTTPException(
+            409, "proxy is stale — the source version it was built "
+                 "from is no longer current; regenerate")
+    from app.db.models import AssetFile
+    af = db.get(AssetFile, row.proxy_sha256)
+    if af is None:
+        raise HTTPException(404, "proxy blob missing from CAS")
+    path = request.app.state.storage.file_path(db, af)
+    if not path.exists():
+        raise HTTPException(404, "proxy blob missing on disk")
+    row.last_used_at = utcnow()
+    db.commit()
+    return FileResponse(path, media_type="video/mp4")
 
 
 @api_router.post("/api/projects/{project_id}/assets/upload-source")

@@ -66,6 +66,7 @@ Governance: ruleset `26991619` active; strict required status checks and full Ac
 | Item | Notes |
 |---|---|
 | M4.1 first real inference | code merged; blocked on host RAM ≥8 GiB target — single-job test awaits re-preflight + owner authorization |
+| AVEP-P1-P3 source media proxies | regenerable preview-only proxies (governed generate/delete, `media_proxies` + CAS, H.264/libopenh264 MP4, Original\|Proxy selection in the shared preview) — implemented on `impl/avep-p1-p3-source-proxies`; contract `docs/p3-source-proxies.md`; **not merged** |
 
 ## Planned (not implemented)
 

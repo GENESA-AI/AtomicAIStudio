@@ -10,7 +10,9 @@
  * window; otherwise the source is marked `verified=false` and the
  * coordinator surfaces the 'interactive (unverified mapping)' label.
  */
-import { fetchAssetObjectUrl } from "../../../api/client";
+import {
+  fetchAssetObjectUrl, fetchProxyObjectUrl,
+} from "../../../api/client";
 
 export interface Drawable {
   /** CanvasImageSource for ctx.drawImage — element or frame. */
@@ -56,13 +58,21 @@ export class VideoFrameSource {
     readonly assetId: string,
     readonly fpsNum: number,
     readonly fpsDen: number,
+    /** P-3 — when set, the element decodes this proxy row's blob
+     * instead of the source asset. Frame identity is unchanged: the
+     * proxy contract binds source frame N to proxy frame N (same
+     * fps, PTS passthrough), so the same fpsNum/fpsDen and the same
+     * presentation windows apply. */
+    readonly proxyId: string | null = null,
   ) {}
 
   /** Load bytes + metadata once. */
   prepare(): Promise<void> {
     if (this.readyP) return this.readyP;
     this.readyP = (async () => {
-      const url = await fetchAssetObjectUrl(this.projectId, this.assetId);
+      const url = this.proxyId
+        ? await fetchProxyObjectUrl(this.projectId, this.proxyId)
+        : await fetchAssetObjectUrl(this.projectId, this.assetId);
       this.url = url;
       const el = document.createElement("video") as VFCVideo;
       el.muted = true;
@@ -72,7 +82,9 @@ export class VideoFrameSource {
       el.style.cssText = "position:fixed;left:-10000px;top:0;"
         + "width:2px;height:2px;opacity:0;pointer-events:none";
       el.setAttribute("aria-hidden", "true");
-      el.setAttribute("data-testid", `p1-src-${this.assetId.slice(-6)}`);
+      el.setAttribute("data-testid", this.proxyId
+        ? `p1-px-${this.proxyId.slice(-6)}`
+        : `p1-src-${this.assetId.slice(-6)}`);
       el.src = url;
       document.body.appendChild(el);
       this.el = el;

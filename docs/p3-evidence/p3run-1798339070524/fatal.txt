@@ -1,0 +1,3 @@
+TypeError: Cannot read properties of undefined (reading 'id')
+    at main (C:\Projects\atomic-ai-studio\AtomicAIStudio-avep-p1-p3\scripts\cdp-p3-acceptance.cjs:299:38)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
