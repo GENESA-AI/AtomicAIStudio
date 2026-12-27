@@ -1371,6 +1371,64 @@ class AnimPreset(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SpatialPath(Base):
+    """AVEP-3-I1 — reusable ``spatialpath/v1`` path geometry.
+
+    One row = one versioned path document (ordered named nodes joined
+    by linear/cubic segments, open or closed) stored canonically in
+    ``geometry_json``. Project-scoped, independently revisioned (own
+    counter + ``entity_revisions`` trail) — paths are project entities,
+    NOT timeline elements, so they do not ride the timeline undo stack.
+    Clip duplication SHARES the row (geometry is reusable); path
+    duplication copies the document under a new identity."""
+
+    __tablename__ = "spatial_paths"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    contract: Mapped[str] = mapped_column(String(30), default="spatialpath/v1")
+    closed: Mapped[bool] = mapped_column(Boolean, default=False)
+    geometry_json: Mapped[str] = mapped_column(Text, default="{}")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SpatialBinding(Base):
+    """AVEP-3-I1 — ``spatialbind/v1`` per-clip spatial motion binding.
+
+    One row per clip (unique ``clip_id``): which path, enabled flag,
+    progress mode (parametric|distance), direction, tangent
+    orientation, the progress-channel time domain / origin, static
+    progress, and ``keys_json`` — the canonical keyframe list with
+    stable per-key identities, evaluated through the animation
+    contract's channel machinery on the [0,1] progress domain.
+    Bindings are clip-scoped timeline state: they ride the timeline
+    snapshot/undo stack and clip lifecycle exactly like
+    ``anim_channels``. ``path_id`` is RESTRICT so a bound path cannot
+    be deleted out from under a binding."""
+
+    __tablename__ = "spatial_bindings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    clip_id: Mapped[str] = mapped_column(ForeignKey("timeline_clips.id", ondelete="CASCADE"), unique=True)
+    path_id: Mapped[str] = mapped_column(ForeignKey("spatial_paths.id", ondelete="RESTRICT"), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mode: Mapped[str] = mapped_column(String(20), default="parametric")
+    direction: Mapped[str] = mapped_column(String(10), default="forward")
+    orientation: Mapped[str] = mapped_column(String(10), default="none")
+    orientation_offset_deg: Mapped[float] = mapped_column(Float, default=0.0)
+    time_domain: Mapped[str] = mapped_column(String(20), default="clip_local")
+    origin_tl_frames: Mapped[int] = mapped_column(Integer, default=0)
+    static_progress: Mapped[float | None] = mapped_column(Float, nullable=True)
+    keys_json: Mapped[str] = mapped_column(Text, default="[]")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class DiscoveryRoot(Base):
     """U-3 — a user-approved directory the model scanner may enumerate.
 

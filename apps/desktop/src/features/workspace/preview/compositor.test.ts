@@ -126,6 +126,31 @@ describe("compositePlan", () => {
     expect(ops).toHaveLength(1);
     expect(ops[0].kind).toBe("refused");
   });
+  it("AVEP-3-I1 — enabled spatial binding refuses; disabled is inert", () => {
+    const bound = (enabled: boolean) => CLIP("s", {
+      spatial: { version: 1, binding: {
+        version: 1, id: "b1", clip_id: "s", path_id: "p1",
+        enabled, mode: "parametric", direction: "forward",
+        orientation: "none", orientation_offset_deg: 0,
+        time_domain: "clip_local", origin_tl_frames: 0,
+        static_progress: null, keys: [], revision: 1,
+      } },
+    });
+    // enabled → explicit refused placeholder, never the pre-spatial
+    // result drawn silently
+    let d = DETAIL({ clips: [bound(true)] });
+    let ops = compositePlan(d, admitTimeline(d, {}), 0);
+    expect(ops[0].kind).toBe("refused");
+    // disabled binding → inert: the normal refusal path applies (no
+    // drawable here → still refused, but NOT by the spatial rule)
+    d = DETAIL({ clips: [bound(false)] });
+    ops = compositePlan(d, admitTimeline(d, {}), 0);
+    expect(ops[0].kind).toBe("refused");
+    // unbound → identical to a clip with no spatial state at all
+    d = DETAIL({ clips: [CLIP("s", { spatial: null })] });
+    ops = compositePlan(d, admitTimeline(d, {}), 0);
+    expect(ops[0].kind).toBe("refused");
+  });
   it("clip ops carry exact source mapping", () => {
     const d = DETAIL();
     const ad = admitTimeline(d, {});

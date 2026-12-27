@@ -161,6 +161,11 @@ CommandType = Literal[
     "anim.preset.create", "anim.preset.update",
     "anim.preset.duplicate", "anim.preset.favorite",
     "anim.preset.delete",
+    # AVEP-3-I1 — spatial path library + governed clip bindings.
+    "spatial.path.create", "spatial.path.update",
+    "spatial.path.duplicate", "spatial.path.delete",
+    "timeline.spatial.bind", "timeline.spatial.unbind",
+    "timeline.spatial.update",
 ]
 
 
@@ -216,6 +221,10 @@ class CommandProposalOut(BaseModel):
     # runs. Provisional (generated) identities are marked, never
     # fabricated.
     resolved_anim: dict[str, Any] | None = None
+    # AVEP-3-I1 — timeline.spatial.* commands only: the staged binding
+    # operation effects {operations: [...]} computed by the identical
+    # planner commit runs.
+    resolved_spatial: dict[str, Any] | None = None
     # A1 — shotlist.scaffold/sync only: the full deterministic diff
     # (adds/updates/archive-only removals/manual-edit conflicts) the
     # approval surfaces; destructive entries apply only via explicit
@@ -1275,6 +1284,10 @@ class TimelineClipOut(BaseModel):
     # channels:[{id, param, time_domain, enabled, static_value,
     # origin_tl_frames, keys:[{id, frame, value, interp, curve?}]}]}.
     animation: dict | None = None
+    # AVEP-3-I1 — persisted spatial binding state (spatial_bindings
+    # rows): {version, binding|null}; an enabled committed binding is
+    # honest refusal state for preview/export.
+    spatial: dict | None = None
     shot_id: str | None
     scene_id: str | None
     created_at: datetime

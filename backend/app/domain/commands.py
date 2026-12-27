@@ -15,7 +15,7 @@ import json
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -160,6 +160,12 @@ SUPPORTED_COMMANDS = {
     "anim.preset.create", "anim.preset.update",
     "anim.preset.duplicate", "anim.preset.favorite",
     "anim.preset.delete",
+    # AVEP-3-I1 — governed spatial path library (project entities,
+    # own revision trail) + per-clip motion bindings (timeline state).
+    "spatial.path.create", "spatial.path.update",
+    "spatial.path.duplicate", "spatial.path.delete",
+    "timeline.spatial.bind", "timeline.spatial.unbind",
+    "timeline.spatial.update",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
 }
@@ -184,6 +190,16 @@ ANIM_EDIT_COMMANDS = {
     "timeline.anim.preset_apply": "anim.preset_apply",
 }
 ANIM_COMMAND_TYPES = frozenset(ANIM_EDIT_COMMANDS) | {"timeline.anim.batch"}
+# AVEP-3-I1 — per-clip spatial-motion binding commands (timeline
+# state: pinned by expected_timeline, undoable, transactional).
+TIMELINE_SPATIAL_COMMANDS = {
+    "timeline.spatial.bind", "timeline.spatial.unbind",
+    "timeline.spatial.update"}
+# Project-entity spatial path library commands (own revision trail —
+# the same class as the anim preset library).
+SPATIAL_PATH_COMMANDS = {
+    "spatial.path.create", "spatial.path.update",
+    "spatial.path.duplicate", "spatial.path.delete"}
 GENERATION_COMMANDS = {"generate.image.mock", "generate.image",
                        "generate.image.persistent", "generate.video",
                        "generate.text.cloud", "generate.image.cloud",
@@ -462,6 +478,14 @@ def _summary(command_type: str, payload: dict) -> str:
                 "Unfavorite animation preset")
     if command_type == "anim.preset.delete":
         return "Delete animation preset from the library"
+    if command_type == "spatial.path.create":
+        return f"Create spatial path '{payload.get('name', '')}'"
+    if command_type == "spatial.path.update":
+        return "Update spatial path"
+    if command_type == "spatial.path.duplicate":
+        return "Duplicate spatial path"
+    if command_type == "spatial.path.delete":
+        return "Delete spatial path"
     if command_type.startswith("shot."):
         if command_type == "shot.create":
             return f"Create shot '{payload.get('title') or payload.get('shot_type', 'medium')}'"
@@ -607,6 +631,14 @@ def _summary(command_type: str, payload: dict) -> str:
                 return ((str(fam).capitalize() + " animation keyframes")
                         if fam else "Transform animation keyframes")
             return f"{op.capitalize()} animation keyframe"
+        # AVEP-3-I1 — spatial motion bindings
+        if command_type == "timeline.spatial.bind":
+            return "Bind clip to spatial path"
+        if command_type == "timeline.spatial.unbind":
+            return "Remove spatial binding from clip"
+        if command_type == "timeline.spatial.update":
+            return (f"Apply {len(payload.get('operations') or [])} "
+                    "spatial binding edits")
         return f"{command_type.split('.', 1)[1].capitalize()} timeline"
     parts = _entity_parts(command_type)
     if parts:
@@ -2418,7 +2450,64 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
         _validate_timeline(session, project, command_type, payload)
     if command_type.startswith("anim.preset."):
         _validate_anim_preset(session, project, command_type, payload)
+    if command_type.startswith("spatial.path."):
+        _validate_spatial_path(session, project, command_type, payload)
     return warnings
+
+
+def _validate_spatial_path(session: Session, project: Project,
+                           command_type: str, payload: dict) -> None:
+    """AVEP-3-I1 — shape + existence for the governed spatial-path
+    library commands. Geometry deep validation runs inside
+    spatial_store at commit so preview surfaces the same refusal."""
+    from app.domain import spatial_store
+    from app.domain import spatial as S
+    allowed = {
+        "spatial.path.create": {"name", "geometry"},
+        "spatial.path.update": {"path_id", "name", "geometry",
+                                "expected_path_revision"},
+        "spatial.path.duplicate": {"path_id", "name"},
+        "spatial.path.delete": {"path_id", "expected_path_revision"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    if command_type == "spatial.path.create":
+        if not (payload.get("name") or "").strip():
+            raise CommandError(422, "path name is required")
+        if "geometry" not in payload:
+            raise CommandError(422, "geometry is required")
+        try:
+            S.parse_path_geometry(payload["geometry"])
+        except S.SpatialError as exc:
+            raise CommandError(422, str(exc)) from exc
+        return
+    try:
+        row = spatial_store._path_row(
+            session, project.id, str(payload.get("path_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "spatial path not found in this project") from None
+    pin = payload.get("expected_path_revision")
+    if pin is not None:
+        if not isinstance(pin, int) or isinstance(pin, bool):
+            raise CommandError(
+                422, "expected_path_revision must be an integer")
+        if pin != row.revision:
+            raise CommandError(
+                422, "path revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+    if command_type == "spatial.path.update":
+        if payload.get("geometry") is not None:
+            try:
+                S.parse_path_geometry(payload["geometry"])
+            except S.SpatialError as exc:
+                raise CommandError(422, str(exc)) from exc
+        if payload.get("name") is None and payload.get("geometry") is None:
+            raise CommandError(422, "nothing to update")
 
 
 def _validate_anim_preset(session: Session, project: Project,
@@ -2722,6 +2811,13 @@ def _validate_timeline(session: Session, project: Project,
         if tl.status != "active":
             raise CommandError(422, "timeline is archived")
         _plan_anim(session, project, command_type, payload)
+    elif command_type in TIMELINE_SPATIAL_COMMANDS:
+        # AVEP-3-I1 — strict payload fields + the identical staged
+        # planner the commit path runs (bind/unbind validate the
+        # same shapes they would write).
+        if tl.status != "active":
+            raise CommandError(422, "timeline is archived")
+        _plan_spatial(session, project, command_type, payload)
 
 
 def _get_timeline(session: Session, project: Project, payload: dict):
@@ -2780,6 +2876,83 @@ def _plan_anim(session: Session, project: Project,
     except KeyError:
         raise CommandError(
             404, "clip not found on this timeline") from None
+
+
+# AVEP-3-I1 — envelope fields the timeline.spatial.* commands may carry.
+_SPATIAL_ENVELOPE = frozenset({"timeline_id", "clip_id",
+                               "expected_timeline"})
+_SPATIAL_BIND_FIELDS = _SPATIAL_ENVELOPE | frozenset(
+    {"path_id", "enabled", "mode", "direction", "orientation",
+     "orientation_offset_deg", "time_domain", "static_progress"})
+
+
+def _plan_spatial(session: Session, project: Project,
+                  command_type: str, payload: dict) -> dict:
+    """Validate payload shape + resolve the target clip/path —
+    read-only; update runs the identical staged planner commit runs."""
+    from app.domain import spatial_store as ss
+    tl = _get_timeline(session, project, payload)
+    allowed = {
+        "timeline.spatial.bind": _SPATIAL_BIND_FIELDS,
+        "timeline.spatial.unbind": _SPATIAL_ENVELOPE,
+        "timeline.spatial.update": _SPATIAL_ENVELOPE | {"operations"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    from app.domain import timeline as tld
+    try:
+        clip = tld.get_clip(session, tl, str(payload.get("clip_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "clip not found on this timeline") from None
+    try:
+        if command_type == "timeline.spatial.bind":
+            row = ss._path_row(session, project.id,
+                               str(payload.get("path_id") or ""))
+            fields = {k: payload[k] for k in (
+                "enabled", "mode", "direction", "orientation",
+                "orientation_offset_deg", "time_domain",
+                "static_progress") if k in payload}
+            # Full contract validation — identical to the commit write.
+            from app.domain import spatial as S
+            state = dict(S.BINDING_DEFAULTS)
+            state["path_id"] = row.id
+            state.update(fields)
+            try:
+                S.validate_binding_state(state)
+            except S.SpatialError as exc:
+                raise ss.SpatialStoreError(str(exc))
+            existing = ss._binding_row(session, clip.id)
+            if existing is not None:
+                raise ss.SpatialStoreError(
+                    f"clip '{clip.id}' already has a spatial binding — "
+                    "update or unbind it instead")
+            return {"clip": clip, "path": row,
+                    "effects": [{"op": "spatial.bind",
+                                 "clip_id": clip.id, "path_id": row.id,
+                                 "enabled": state["enabled"]}]}
+        if command_type == "timeline.spatial.unbind":
+            if ss._binding_row(session, clip.id) is None:
+                raise ss.SpatialStoreError(
+                    f"clip '{clip.id}' has no spatial binding")
+            return {"clip": clip,
+                    "effects": [{"op": "spatial.unbind",
+                                 "clip_id": clip.id}]}
+        ops = payload.get("operations")
+        if not isinstance(ops, list) or not ops:
+            raise CommandError(422, "operations must be a non-empty "
+                                    "list")
+        plan = ss.plan_binding_ops(session, tl, clip.id, ops)
+        return {"clip": clip, "effects": plan["effects"],
+                "state": plan["state"]}
+    except ss.SpatialStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+    except KeyError as exc:
+        raise CommandError(
+            404, str(exc).strip("'")) from None
 
 
 # ---- M2 validation helpers (project isolation is the invariant) ----
@@ -3792,6 +3965,18 @@ def preview(session: Session, project: Project, *, command_type: str, payload: d
                  "change": "animation edit"} for cid in sorted(plan["clips"])]
         except CommandError:
             pass
+    if command_type in TIMELINE_SPATIAL_COMMANDS:
+        # AVEP-3-I1 — the approval sees the staged binding effects
+        # computed by the identical planner commit runs; nothing here
+        # mutates.
+        try:
+            plan = _plan_spatial(session, project, command_type, payload)
+            out["resolved_spatial"] = {"operations": plan["effects"]}
+            out["affected"] = out["affected"] + [
+                {"type": "clip", "id": plan["clip"].id,
+                 "change": "spatial binding edit"}]
+        except CommandError:
+            pass
     if command_type.startswith("keyframe.") \
             and command_type != "keyframe.create":
         # A3 — the approval pins keyframe state (revision + gen-relevant
@@ -4246,6 +4431,7 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     # so they start empty — same as timeline.duplicate.
     from app.db.models import Timeline, TimelineClip, TimelineCrossfade, TimelineTrack
     from app.domain import anim_store as _anim_store
+    from app.domain import spatial_store as _ss
     from app.domain import timeline as _tld
 
     for tl in session.execute(
@@ -4299,6 +4485,9 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
         for old_id, nid in tl_clip_map.items():
             _anim_store.copy_clip_animation(
                 session, clone.id, old_id, nid)
+            # AVEP-3-I1 — clip bindings copy with the clip (path ids
+            # are remapped to the copied paths below).
+            _ss.copy_clip_spatial(session, clone.id, old_id, nid)
         for x in _tld.list_crossfades(session, tl.id):
             if (x.out_clip_id in tl_clip_map
                     and x.in_clip_id in tl_clip_map):
@@ -4317,6 +4506,14 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     # independent identities; shared presets are global, untouched.
     from app.domain import anim_presets
     anim_presets.copy_project_presets(session, project.id, clone.id)
+    session.flush()
+
+    # AVEP-3-I1 — project-scoped spatial paths duplicate to fresh
+    # independent identities; clip bindings duplicate with the
+    # timeline clips above and remap to the copied paths.
+    from app.domain import spatial_store as _ss
+    _path_idmap = _ss.copy_project_paths(session, project.id, clone.id)
+    _ss.remap_binding_paths(session, clone.id, _path_idmap)
     session.flush()
 
     session.add(
@@ -4356,6 +4553,47 @@ def _commit_anim_preset(session: Session, project: Project,
     except AnimStoreError as exc:
         raise CommandError(422, str(exc)) from exc
     audit["after"]["preset"] = out
+
+
+def _commit_spatial_path(session: Session, project: Project,
+                         command: CreativeCommand, command_type: str,
+                         payload: dict, audit: dict) -> None:
+    """AVEP-3-I1 — governed spatial-path library mutations inside the
+    same command transaction; failure rolls everything back."""
+    from app.domain import spatial_store as ss
+    try:
+        if command_type == "spatial.path.create":
+            row = ss.create_path(session, project.id,
+                                 str(payload.get("name") or ""),
+                                 payload.get("geometry"))
+            out = ss.path_state(row)
+            audit["after"]["path"] = out
+            return
+        row = ss._path_row(session, project.id,
+                           str(payload.get("path_id") or ""))
+        pin = payload.get("expected_path_revision")
+        if pin is not None and pin != row.revision:
+            raise CommandError(
+                422, "path revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+        audit["before"]["path"] = ss.path_state(row)
+        if command_type == "spatial.path.update":
+            out = ss.path_state(ss.update_path(
+                session, row, name=payload.get("name"),
+                geometry=payload.get("geometry")))
+        elif command_type == "spatial.path.duplicate":
+            out = ss.path_state(ss.duplicate_path(
+                session, row, name=payload.get("name")))
+        else:  # spatial.path.delete
+            ss.delete_path(session, row)
+            out = {"deleted": row.id}
+        audit["after"]["path"] = out
+    except ss.SpatialStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+    except KeyError:
+        raise CommandError(
+            404, "spatial path not found in this project") from None
 
 
 def _inspect_reference_image(session: Session, asset_id: str, storage) -> None:
@@ -5479,6 +5717,55 @@ def _commit_timeline(session: Session, project: Project, command: CreativeComman
                     "family")
                  if k in e}
                 for e in effects]
+        elif command_type in TIMELINE_SPATIAL_COMMANDS:
+            # AVEP-3-I1 — one staged plan, one transactional write,
+            # ONE coherent timeline revision per command.
+            from app.domain import spatial_store as _ss
+            try:
+                if command_type == "timeline.spatial.bind":
+                    _plan = _plan_spatial(
+                        session, project, command_type, payload)
+                    row = _ss.bind_clip(
+                        session, _plan["clip"], _plan["path"],
+                        fields={k: payload[k] for k in (
+                            "enabled", "mode", "direction",
+                            "orientation", "orientation_offset_deg",
+                            "time_domain", "static_progress")
+                            if k in payload})
+                    tld._touch(
+                        session, t, command_id=command.id,
+                        summary=_summary(command_type, payload))
+                    effects = [{"op": "spatial.bind",
+                                "clip_id": _plan["clip"].id,
+                                "path_id": row.path_id,
+                                "binding_id": row.id,
+                                "enabled": row.enabled}]
+                elif command_type == "timeline.spatial.unbind":
+                    _plan = _plan_spatial(
+                        session, project, command_type, payload)
+                    _ss.unbind_clip(session, _plan["clip"])
+                    tld._touch(
+                        session, t, command_id=command.id,
+                        summary=_summary(command_type, payload))
+                    effects = [{"op": "spatial.unbind",
+                                "clip_id": _plan["clip"].id}]
+                else:
+                    ops = payload.get("operations")
+                    effects = _ss.commit_binding_ops(
+                        session, t, str(payload.get("clip_id") or ""),
+                        ops, command_id=command.id,
+                        summary=_summary(command_type, payload))
+            except _ss.SpatialStoreError as exc:
+                raise CommandError(422, str(exc)) from exc
+            except KeyError as exc:
+                raise CommandError(
+                    404, str(exc).strip("'")) from None
+            audit["after"]["spatial_ops"] = [
+                {k: e[k] for k in (
+                    "op", "clip_id", "path_id", "binding_id", "action",
+                    "key_id", "resolved_frame", "displaced_key_id")
+                 if k in e}
+                for e in effects]
         audit["after"]["timeline_id"] = t.id
     except tld.TimelineError as exc:
         raise CommandError(422, str(exc)) from exc
@@ -5763,6 +6050,14 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
                 select(MediaProxy).where(
                     MediaProxy.project_id == project.id)).scalars().all():
             pxd.delete_row(session, storage, _prow)
+        # AVEP-3-I1 — drop spatial bindings + paths BEFORE the cascade:
+        # the bindings' RESTRICT path FK must not let cascade order
+        # decide. Rows are timeline/entity state — no files involved.
+        from app.db.models import SpatialBinding, SpatialPath
+        session.execute(delete(SpatialBinding).where(
+            SpatialBinding.project_id == project.id))
+        session.execute(delete(SpatialPath).where(
+            SpatialPath.project_id == project.id))
         # Hard delete: FK cascades remove child rows; blobs are immutable
         # and may still be referenced by duplicates/links — only
         # unreferenced files are unlinked.
@@ -5962,6 +6257,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("anim.preset."):
         _commit_anim_preset(session, project, command, command_type,
                             payload, audit)
+
+    elif command_type.startswith("spatial.path."):
+        _commit_spatial_path(session, project, command, command_type,
+                             payload, audit)
 
     elif command_type == "asset.proxy.delete":
         # P-3 — governed deletion of derived proxies: lifecycle rows +
@@ -6557,6 +6856,15 @@ def _export_edl(session: Session, tl) -> dict:
     when the layout is v1-representable, else `ade-edl/2` (N1-D
     multitrack compositing). Preview and commit MUST agree via this."""
     from app.domain import timeline as tld
+    from app.domain import spatial_store as _ss
+    # AVEP-3-I1 — ade-edl/1 does not express spatial state; a clip
+    # carrying a committed ENABLED binding routes to the v2 document
+    # (which carries it and where the export refusal applies). A
+    # disabled binding is inert — it stays on v1, legacy neutral.
+    for c in tld.list_clips(session, tl.id):
+        row = _ss._binding_row(session, c.id)
+        if row is not None and row.enabled:
+            return tld.edl_json_v2(session, tl)
     try:
         return tld.edl_json(session, tl)
     except tld.TimelineError:

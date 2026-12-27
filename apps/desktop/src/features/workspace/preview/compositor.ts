@@ -79,7 +79,11 @@ export function compositePlan(
       bx: 0, by: 0, fittedW: 0, fittedH: 0,
       matrix: [1, 0, 0, 1, 0, 0] as Matrix, opacity: 1,
     };
-    if (!ad || ad.mode === "refused") {
+    if (!ad || ad.mode === "refused"
+        // AVEP-3-I1 — a committed ENABLED spatial binding is honest
+        // refusal state: spatial motion rendering is AVEP-3-I5 scope.
+        // The clip is never silently drawn as the pre-spatial result.
+        || (c.spatial?.binding?.enabled ?? false)) {
       ops.push({ ...base, kind: "refused" });
       continue;
     }

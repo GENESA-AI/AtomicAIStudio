@@ -247,12 +247,16 @@ def track_snapshot(t: TimelineTrack) -> dict[str, Any]:
 
 
 def clip_snapshot(session: Session, c: TimelineClip) -> dict[str, Any]:
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     return {
         "id": c.id,
         # I2 — persisted animation state (channels + origin); empty
         # state serializes as {"version":1,"channels":[]}.
         "anim": anim_store.clip_anim_state(session, c.id),
+        # AVEP-3-I1 — persisted spatial binding (spatialbind/v1); the
+        # snapshot stores null when the clip is unbound (inert state).
+        "spatial": spatial_store.clip_spatial_state(
+            session, c.id)["binding"],
         "track_id": c.track_id,
         "position": c.position,
         "start_frames": c.start_frames,
@@ -978,10 +982,14 @@ def duplicate_timeline(session: Session, tl: Timeline, *,
     session.flush()
     # I2 — duplicated clips get identity-creating copies of their
     # animation state (new channel/key ids, identical geometry).
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     for old_id, nid in clip_map.items():
         anim_store.copy_clip_animation(session, tl.project_id,
                                        old_id, nid)
+        # AVEP-3-I1 — spatial bindings copy with the clip (same
+        # project → same path rows shared).
+        spatial_store.copy_clip_spatial(session, tl.project_id,
+                                        old_id, nid)
     for x in list_crossfades(session, tl.id):
         session.add(TimelineCrossfade(
             id=new_id(), project_id=tl.project_id, timeline_id=dup.id,
@@ -1124,12 +1132,20 @@ def _restore_snapshot(session: Session, tl: Timeline,
     # whose snapshot predates animation ("anim" missing) restores the
     # empty state. Rows of clips deleted above are already gone via
     # the timeline_clips cascade.
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     snap_anim = {c.get("id"): c.get("anim") for c in snap_clips
                  if c.get("id")}
+    # AVEP-3-I1 — reconcile each restored clip's spatial binding to
+    # the snapshot the same way (clips deleted above are already gone
+    # via cascade; a snapshot that predates spatial restores the
+    # unbound state).
+    snap_spatial = {c.get("id"): c.get("spatial") for c in snap_clips
+                    if c.get("id")}
     for c in list_clips(session, tl.id):
         anim_store.restore_clip_animation(
             session, c, snap_anim.get(c.id))
+        spatial_store.restore_clip_spatial(
+            session, c, snap_spatial.get(c.id))
     _renumber(session, tl.id)
     # N2-D — restore the crossfade set to the snapshot exactly:
     # records absent from the snapshot are dropped, missing ones are
@@ -1475,8 +1491,10 @@ def remove_clip(session: Session, tl: Timeline, clip: TimelineClip, *,
     _check_track_unlocked(track)
     # I2 — clip-scoped animation rows are removed with the clip
     # (explicit, matching the FK cascade; rows can never orphan).
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     anim_store.delete_clip_animation(session, clip.id)
+    # AVEP-3-I1 — the clip's spatial binding goes with it.
+    spatial_store.delete_clip_spatial(session, clip.id)
     if ripple_scope is not None and track is not None:
         scope = _check_ripple_scope(ripple_scope)
         occ_end = _ceil_end(clip, tl)
@@ -1628,9 +1646,13 @@ def trim_clip(session: Session, tl: Timeline, clip: TimelineClip, *,
     # are recorded per channel via the I1 contract. Runs only after
     # every refusal above so a refused trim can never half-write
     # animation state.
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     anim_store.on_trim(session, Fraction(tl.fps_num, tl.fps_den), clip,
                        new_in=i, new_out=o)
+    # AVEP-3-I1 — the binding's progress channel gets the same
+    # retained-interval semantics (boundary keys, no rewrites).
+    spatial_store.on_trim(session, Fraction(tl.fps_num, tl.fps_den),
+                          clip, new_in=i, new_out=o)
     session.flush()
     _touch(session, tl, command_id=command_id,
            summary="Ripple-trimmed clip" if ripple_scope is not None
@@ -1677,9 +1699,13 @@ def duplicate_clip(session: Session, tl: Timeline, clip: TimelineClip,
         session, track, tl, start=nc.start_frames, extent=extent)
     session.add(nc)
     session.flush()
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     anim_store.copy_clip_animation(session, clip.project_id,
                                    clip.id, nc.id)
+    # AVEP-3-I1 — the binding copies too (new binding/key ids; the
+    # path row is shared — geometry is reusable).
+    spatial_store.copy_clip_spatial(session, clip.project_id,
+                                    clip.id, nc.id)
     _renumber(session, tl.id)
     _touch(session, tl, command_id=command_id, summary="Duplicated clip")
     return nc
@@ -1839,10 +1865,16 @@ def split_clip(session: Session, tl: Timeline, clip: TimelineClip, *,
     # keyframe (plus the I1 boundary key); the right fragment's
     # clip_local channels keep the original coordinate space via a
     # negative origin offset.
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     anim_store.on_split(session, clip, right,
                         Fraction(tl.fps_num, tl.fps_den),
                         at_tl=at, src_at=clip.in_frame + off_i)
+    # AVEP-3-I1 — the binding splits the same way: both fragments
+    # keep all progress keys + the boundary key; the right fragment
+    # is a new binding row sharing the same path.
+    spatial_store.on_split(session, clip, right,
+                           Fraction(tl.fps_num, tl.fps_den),
+                           at_tl=at, src_at=clip.in_frame + off_i)
     _renumber(session, tl.id)
     _touch(session, tl, command_id=command_id, summary="Split clip")
     return right
@@ -2050,7 +2082,7 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
     (track position, start_frames, id); gaps are computed per lane as
     integer frames between consecutive clip ends."""
     tracks = list_tracks(session, tl.id)
-    from app.domain import anim_store
+    from app.domain import anim_store, spatial_store
     tracks_out = [{
         "id": t.id, "kind": t.kind, "position": t.position,
         "name": t.name, "visible": t.visible, "locked": t.locked,
@@ -2118,6 +2150,11 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
                 # channel/keyframes with stable ids + the clip_local
                 # coordinate origin; deterministic for a given state.
                 "animation": anim_store.clip_anim_state(
+                    session, c.id),
+                # AVEP-3-I1 — persisted spatial binding (null when
+                # unbound). Export refuses committed ENABLED bindings
+                # — spatial rendering is AVEP-3-I5 scope.
+                "spatial": spatial_store.clip_spatial_state(
                     session, c.id),
                 "source": {
                     "fps_num": c.src_fps_num, "fps_den": c.src_fps_den,

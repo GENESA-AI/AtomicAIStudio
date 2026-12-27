@@ -13,6 +13,7 @@ import {
   isStaleError, opAnimEnable, opAnimSet, opTransformSet, previewOp,
 } from "./anim/animBridge";
 import type { AnimOp } from "./anim/animBridge";
+import { SpatialBadge } from "./anim/SpatialPanel";
 import { PreviewPlayer } from "./preview/PreviewPlayer";
 
 /** AVEP-1-I4 — Guided Edit workspace.
@@ -288,6 +289,7 @@ export function GuidedEditPage() {
                       {c.start_frames}f+{Math.round(clipTlExtent(c, detail))}
                       {n ? ` · ${n}ch` : ""}
                     </span>
+                    <SpatialBadge clip={c} />
                   </button>
                 );
               })}

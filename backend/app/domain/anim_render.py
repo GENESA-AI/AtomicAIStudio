@@ -494,6 +494,16 @@ def check_clip_renderable(c: dict, tl_fps: Fraction) -> None:
 
     Zero scale on ANY rendered clip-local frame: the affine collapses
     to a point — deterministic refusal, never a silent clamp."""
+    # AVEP-3-I1 — committed ENABLED spatial bindings are unsupported
+    # rendering state: the export refuses honestly rather than
+    # silently emitting the pre-spatial result. Disabled/absent
+    # bindings are inert and export normally.
+    binding = ((c.get("spatial") or {}).get("binding")) or {}
+    if binding.get("enabled"):
+        _fail(f"clip {c['clip_id']}: an enabled spatial motion "
+              f"binding (path '{binding.get('path_id')}') is "
+              "committed — spatial motion rendering is AVEP-3-I5 "
+              "scope; disable or unbind the binding before export")
     anim = c.get("animation") or {}
     channels = parse_channels(anim, c["clip_id"])
     if not channels:

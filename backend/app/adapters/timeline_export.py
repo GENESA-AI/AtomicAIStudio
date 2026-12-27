@@ -86,7 +86,19 @@ class TimelineExportAdapter:
             errs.append("edl must be an ade-edl/1 or ade-edl/2 document")
         elif not edl.get("clips"):
             errs.append("timeline has no clips to export")
-        elif fmt == "ade-edl/2":
+        else:
+            for c in edl.get("clips") or []:
+                # AVEP-3-I1 — validate-time surface for the same
+                # refusal run() enforces on every render path.
+                b = ((c.get("spatial") or {}).get("binding")) or {}
+                if b.get("enabled"):
+                    errs.append(
+                        f"clip {c['clip_id']}: an enabled spatial "
+                        "motion binding is committed — spatial "
+                        "rendering is AVEP-3-I5 scope; disable or "
+                        "unbind before export")
+                    break
+        if not errs and fmt == "ade-edl/2":
             try:
                 plan = tx.composite_plan(edl, {})
             except ValueError as exc:
@@ -176,6 +188,20 @@ class TimelineExportAdapter:
         work.mkdir(parents=True, exist_ok=True)
         out_path = work / f"{handle.job_id}-export.mp4"
         is_v2 = edl.get("format") == "ade-edl/2"
+        # AVEP-3-I1 — a committed ENABLED spatial binding refuses
+        # export on EVERY render path (v1 copy/encode AND v2
+        # composite): the pre-spatial result is never silently
+        # emitted as the spatial result. Disabled/absent bindings
+        # are inert and export normally.
+        for c in clips:
+            _b = ((c.get("spatial") or {}).get("binding")) or {}
+            if _b.get("enabled"):
+                raise ValueError(
+                    f"clip {c['clip_id']}: an enabled spatial motion "
+                    f"binding (path '{_b.get('path_id')}') is "
+                    "committed — spatial motion rendering is "
+                    "AVEP-3-I5 scope; disable or unbind the "
+                    "binding before export")
         yield {"progress": 0.05, "stage": "resolving sources"}
 
         with self._sf() as s:

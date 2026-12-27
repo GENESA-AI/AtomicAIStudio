@@ -307,6 +307,11 @@ def composite_plan(edl: dict, probes: dict[str, dict]) -> dict:
             # frame at stream position 0 (0 here; staged subplans
             # rebase it when a clip's stream starts mid-clip).
             "animation": c.get("animation"),
+            # AVEP-3-I1 — committed spatial binding state. An ENABLED
+            # binding refuses export (check_clip_renderable): spatial
+            # rendering is AVEP-3-I5 scope — the pre-spatial result is
+            # never silently emitted as the spatial result.
+            "spatial": c.get("spatial"),
             "in_frame": in_f,
             "src_fps_num": src_fps.numerator,
             "src_fps_den": src_fps.denominator,
