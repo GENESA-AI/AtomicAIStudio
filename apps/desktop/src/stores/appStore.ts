@@ -108,11 +108,27 @@ export interface AssistantSession {
     presetId: string;
     count: number;
   } | null;
+  /** AVEP-3-I2 — resolved spatial-motion request: the ORDERED plan of
+   * governed spatial commands produced by the bounded spatial
+   * grammar — each step previews + commits separately, strictly in
+   * order; the bind step's path id resolves after create commits. */
+  spatialRequest: {
+    label: string;
+    geometry: Record<string, unknown>;
+    /** timeline.spatial.update ops for the final step. */
+    ops: Record<string, unknown>[];
+    stepLabels: string[];
+    /** index of the next uncommitted step (0..stepLabels.length). */
+    stepIndex: number;
+    /** path id produced by the create step. */
+    createdPathId: string | null;
+  } | null;
   note: string | null;
 }
 export const EMPTY_ASSISTANT_SESSION: AssistantSession = {
   recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
-  graphRequest: null, presetRequest: null, note: null,
+  graphRequest: null, presetRequest: null, spatialRequest: null,
+  note: null,
 };
 
 interface AppState {

@@ -21,6 +21,7 @@ import {
   opDirection, opEnable, opMode, opOrientation, opProgressReset,
   opProgressSet, opStatic, previewSpatial, unbindPayload, updatePayload,
 } from "./spatialBridge";
+import { SpatialEditor } from "./spatial/SpatialEditor";
 
 /** Shared status chip — Guided Edit + Professional render this so the
  * binding state is honest on every surface that reads the shared
@@ -344,6 +345,20 @@ export function SpatialPanel({ clip, detail, clipLocal, busy, onChanged }: {
       {error && (
         <p className="mt-2 text-[11px] text-red-300" role="alert">{error}</p>
       )}
+
+      {/* AVEP-3-I2 — professional path editor: mounted for the
+          selected library path (or the clip's bound path). Committed
+          enabled bindings still refuse preview/export until I5 —
+          the canvas is schematic, not rendered playback. */}
+      {(() => {
+        const editPath = b
+          ? boundPath
+          : paths?.find((p) => p.id === pathId) ?? null;
+        return editPath ? (
+          <SpatialEditor path={editPath} clip={clip} detail={detail}
+            clipLocal={clipLocal} busy={dis} onChanged={onChanged} />
+        ) : null;
+      })()}
     </section>
   );
 }

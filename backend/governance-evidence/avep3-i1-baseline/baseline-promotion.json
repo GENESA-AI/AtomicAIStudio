@@ -1,0 +1,122 @@
+{
+  "artifact": "avep3-i1-baseline-promotion",
+  "schema": "avep1-i6-baseline-promotion/v1",
+  "created_utc": "2026-12-27T13:10:00Z",
+  "authority": "promotion authority: binding AVEP-3-I1-QMA-OD owner decisions (M/N — definitive I1 acceptance with material evidence reservations and explicit owner exceptions) and merged-main verification at run 52077691331/1; record publication: bounded documentation-synchronization work package J inside the AVEP-3-I2 implementation directive — 'publish exactly one create-only record memorializing accepted I1 authority'; record publication is not promotion authorization; the effective promotion occurred before this repository publication and this record is documentary synchronization of an already effective promotion, not a new promotion occurrence; no merge or closure action implied",
+  "promotion": {
+    "substantive_checkpoint": {
+      "commit": "274d2dc8a5f08e65c43ec4b8b6414f5d3e930958",
+      "tree": "43b2f5570d40404a4c69447e2af7168a2aa4ed04",
+      "parents": [
+        "30e4e586abb48e85ce3019e3361dcf4b34e9f78d",
+        "6cb913bd5ad852ef8cac9b28803b72373a1bd421"
+      ],
+      "merged_utc": "2026-12-27T07:52:59Z",
+      "note": "exact-head merge of PR #289 onto the P-3 checkpoint 30e4e586 via gh pr merge --match-head-commit — merge-commit authority preserved verbatim; tree/parents/merge time measured from the retained git object"
+    },
+    "implementation": {
+      "pr": 289,
+      "candidate": "6cb913bd5ad852ef8cac9b28803b72373a1bd421",
+      "base": "30e4e586abb48e85ce3019e3361dcf4b34e9f78d",
+      "tested_merge": "ae0e60a2023c8b264061e96b32ce0d46f770b5a3",
+      "tested_merge_tree": "43b2f5570d40404a4c69447e2af7168a2aa4ed04 (tree-identical to the merged commit)",
+      "scope": "AVEP-3-I1 canonical spatial motion engine — spatialpath/v1 + spatialbind/v1 contracts, deterministic parametric/distance evaluation, governed path library + binding commands (spatial.path.create/update/duplicate/delete, timeline.spatial.bind/unbind/update), migration 0034_i1, shared conformance vectors",
+      "candidate_ci": "52073893868/1 — corrected-head run, all-green (4 new R03/R04 qualification tests, 29-node file)"
+    },
+    "merged_main_ci": {
+      "run": 52077691331,
+      "attempt": 1,
+      "event": "push",
+      "branch": "main",
+      "conclusion": "success",
+      "tested_sha": "274d2dc8a5f08e65c43ec4b8b6414f5d3e930958",
+      "executed_checks": 13,
+      "passed_checks": 13,
+      "note": "13/13 executed and successful per the merged-main qualification report accepted under binding decisions A/B — changes, frontend, tauri-check, package, backend 3.12 ×3 partitions and backend 3.14 ×3 partitions all executed"
+    },
+    "backend_collection": {
+      "canonical_count_per_interpreter": 5792,
+      "python_3_12": 5792,
+      "python_3_14": 5792,
+      "reported_outcome_per_interpreter": "5,789 passed, 3 approved environment-conditional skips, zero failures",
+      "partition": [1931, 1899, 1962],
+      "partition_recipe": "partition-sha256-be64modn/v1",
+      "canonical_set_sha256": "80be2627…",
+      "canonical_order_sha256": "0142898f…",
+      "plan_sha256": "36a876fc…",
+      "recipes": ["nodeid-set-lf-utf8/v1", "nodeid-order-lf-utf8/v1"],
+      "digest_provenance": "abbreviated canonical digests carried verbatim by the binding directive's accepted regression authority (I1: main 274d2dc, CI 52077691331/1, backend 5,792/interp, frontend 1,078/70) — only the reported prefixes are retained; full digests not available in retained evidence and are NOT invented here (abbreviation limitation explicitly preserved); +29 canonical members vs P-3 (5,763 → 5,792; the I1 spatial suite backend/tests/test_avep3_i1_spatial.py)",
+      "violations": []
+    },
+    "frontend_baseline": {
+      "previous": { "tests": 1072, "files": 69 },
+      "promoted": { "tests": 1078, "files": 70 },
+      "delta": "+6 tests / +1 file vs P-3 — the I1 spatial evaluator mirror + spatial panel coverage (spatialEval.test.ts)"
+    },
+    "installer_artifact": {
+      "artifact": "atomic-dream-engine-nsis",
+      "artifact_id": 17964114623,
+      "archive_bytes": 77015772,
+      "reported_upload_sha256": "4045b1d4dab460549a00719ae49e36bb71d5d4e7ad0a08a8f74f39af833f162d",
+      "executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+      "reported_executable_size": "73.44 MiB",
+      "note": "provenance accepted with documentary reservation (binding decision F): separate exact executable size and digest remain unestablished; installer unexecuted"
+    },
+    "previous": {
+      "checkpoint": "30e4e586abb48e85ce3019e3361dcf4b34e9f78d",
+      "collection": 5763,
+      "canonical_digests": "abbreviated prefixes retained in the P-3 record — 0f6b94961fa13397…/af60be32ac97c064…/ec89786e5ffef494…",
+      "decision": "AVEP-P1-P3 baseline promotion under binding owner directive (record published under the AVEP-3-I1 directive)",
+      "merged_main_ci": "52055039902/1",
+      "promotion_record": "backend/governance-evidence/avep-p1-p3-baseline/baseline-promotion.json"
+    },
+    "delta_vs_previous": "backend +29 canonical members (5,763 → 5,792 per interpreter); frontend +6 tests (1,072 → 1,078) and +1 file (69 → 70); shard membership repartitioned under the same recipe to 1,931/1,899/1,962",
+    "schema_state": {
+      "migration_head": "0034_i1",
+      "backup_format": 10
+    }
+  },
+  "milestone_disposition": "AVEP-3-I1 canonical spatial motion engine merged exact-head at 274d2dc via PR #289 — merged-main CI 52077691331/1 (push), 13/13 successful per the retained authority; I1 definitively CLOSED with reservations, findings and owner exceptions under binding decisions A–O; definitive closeout delivered in the I1-QM final report; this record memorializes the already effective promotion and does not restate qualification detail beyond the accepted authority",
+  "registered_limitations": {
+    "I1-R01-R08": "the eight reservation dispositions accepted under decision H — resolved-with-reservation classifications preserved verbatim in the binding directive §4",
+    "I1-L01-L13": "the thirteen preserved limitations registered individually under decision K — actual spatial preview/render/export deferred to I5 (L01); professional graphical editing delivered by I2 (L02); software-only measurements (L03); abbreviated tolerance/resource/lifecycle/canonical/interpreter evidence (L04–L06, L08, L10–L11); grouped-gate and conditional-prerequisite documentary gaps (L07, L12); declared-lossy downgrade (L09); transient supplementary-suite failures with unestablished causation (L13)",
+    "avep3-i1-evidence-abbreviation": "canonical digests retained only as the abbreviated prefixes carried by the directive; installer executable size/digest unestablished; installer unexecuted — unavailable values are explicitly NOT invented"
+  },
+  "findings": {
+    "AVEP-3-I1-F01": "OPEN — HIGH; directive transmission and custody discontinuity; prospective authority-blocking consequences reconciled — preserved under binding decision I",
+    "AVEP-3-I1-F02": "OPEN — MEDIUM, nonblocking; unsubstantiated retention acknowledgments; historical custody-inspection/git-fetch discrepancy preserved — binding decision I",
+    "AVEP-3-I1-F03": "OPEN — MEDIUM; individual gate reporting nonconformance; acceptance consequences reconciled through restored mapping and owner exceptions — binding decision I",
+    "AVEP-3-I1-F04": "OPEN — provisional MEDIUM; readiness prerequisites incompletely demonstrated; corrected sequence accepted with documentary reservation — binding decision I",
+    "AVEP-3-I1-QM-F01": "OPEN — MEDIUM, nonblocking; incomplete reconciliation evidence reporting — registered under binding decision J",
+    "AVEP-3-I1-QM-F02": "OPEN — HIGH; conditional merge, promotion and closeout prerequisites incompletely demonstrated; unconditional-acceptance blocking consequences reconciled by explicit owner exception — binding decision J",
+    "AVEP-CI-F01": "CLOSED-QUALIFIED — preserved",
+    "AVEP-I2-F01": "CLOSED-QUALIFIED — preserved",
+    "IA-R08": "project duplication obligation CLOSED-QUALIFIED; remaining obligations preserved",
+    "AVEP-I3-F01": "OPEN — preserved",
+    "AVEP-I4-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F01": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F03": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I1-F01": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I1-QM-F01": "CLOSED-QUALIFIED — preserved",
+    "AVEP-2-I2-QM-F01": "CLOSED-RECONCILED — preserved",
+    "AVEP-2-I2-QM-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I2-QM-F03": "CLOSED-RECONCILED — preserved"
+  },
+  "unchanged_inventories": {
+    "protected": 2190,
+    "protected_files": 23,
+    "mandatory_regression_inventory": 394,
+    "approved_policy_skip_semantics": "unchanged — existing approved conditional local-skip dispositions preserved verbatim; the 3 reported approved environment-conditional skips/interpreter are the SAME pre-existing approved dispositions, not new exceptions"
+  },
+  "unchanged_digests": {
+    "membership": "5aeb48be8d6078d023d5f4c0020e1519b846997869a50342b44254a83a19198a",
+    "policy": "d3b7d962e2e57be3fcbb534754a7463342e19a6de54fa8b05ceb6e91b357509b"
+  },
+  "migration_and_backup_authority": "migration head 0034_i1 and backup format v10 effective at the I1 checkpoint — additive spatial path/binding tables + backup v9→v10 carry; database downgrade explicitly declared lossy (I1-L09); verified against the retained git object and the accepted migration authority (binding decision E)",
+  "nonconformance_preservation": "all preserved nonconformance identities carried verbatim from prior records; I1-F01..F04 and QM-F01/F02 preserved OPEN with applicable acceptance consequences reconciled through owner exceptions; no new nonconformance registered under this record; no formal finding closure performed or implied",
+  "no_manifest_or_policy_modification": true,
+  "no_backdating": true,
+  "publication_authority": "AVEP-3-I2 (binding owner directive, work package J — exclusive create-only publication)",
+  "i1_status": "AVEP-3-I1 (canonical spatial motion engine) — merged at 274d2dc, promoted on merged-main evidence, definitively CLOSED with reservations; this checkpoint is the accepted AVEP-3-I2 implementation base"
+}

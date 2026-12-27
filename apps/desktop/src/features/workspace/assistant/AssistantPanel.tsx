@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { apiFetch } from "../../../api/client";
 import type {
-  AnimPreset, TimelineClip, TimelineDetail,
+  AnimPreset, CommandProposal, TimelineClip, TimelineDetail,
 } from "../../../api/types";
 import {
   useApp, EMPTY_ASSISTANT_SESSION, type AssistantSession,
@@ -28,6 +28,12 @@ import {
   parsePresetIntent, planPresetApply, PRESET_TRIGGER,
   recommendPresets,
 } from "./presetAssist";
+import {
+  parseSpatialIntent, planSpatial, SPATIAL_TRIGGER,
+} from "./spatialAssist";
+import {
+  bindPayload, commitSpatial, previewSpatial, updatePayload,
+} from "../anim/spatialBridge";
 
 /** AVEP-1-I5 — persistent contextual creative assistant.
  *
@@ -76,6 +82,10 @@ export function AssistantPanel() {
    * and preset-addressed prompts resolve against. Refetched when the
    * project or panel opens; builtin/user scopes both surface. */
   const [presetLib, setPresetLib] = useState<AnimPreset[]>([]);
+  /** AVEP-3-I2 — the current spatial-plan step's preview, staged
+   * between the step's Preview and its explicit Apply. */
+  const [spatialStepProposal, setSpatialStepProposal] =
+    useState<CommandProposal | null>(null);
 
   const pid = project?.id;
   const seq = useRef(0);
@@ -196,7 +206,75 @@ export function AssistantPanel() {
     const discarded = discardAssistantStaged();
     setParsed(null);
     patchSession({ recipeId: id, graphRequest: null, presetRequest: null,
+      spatialRequest: null,
       note: discarded, ...(discarded ? { stagedOpsJson: null } : {}) });
+  };
+
+  /** AVEP-3-I2 — ordered spatial plan execution. Each step previews
+   * through the governed command, shows the proposal, and commits
+   * only on a second explicit click; steps run strictly in order. */
+  const spatialStepPayload = () => {
+    const r = session.spatialRequest;
+    if (!r || !clip || !detail) return null;
+    if (r.stepIndex === 0) {
+      return { command: "spatial.path.create" as const,
+        payload: { name: `assistant ${r.label.split(" (")[0]}`,
+          geometry: r.geometry } };
+    }
+    if (r.stepIndex === 1) {
+      if (!r.createdPathId) return null;
+      return { command: "timeline.spatial.bind" as const,
+        payload: bindPayload(detail, clip.id, r.createdPathId) };
+    }
+    if (r.stepIndex === 2) {
+      return { command: "timeline.spatial.update" as const,
+        payload: updatePayload(detail, clip.id,
+          r.ops as Parameters<typeof updatePayload>[2]) };
+    }
+    return null;
+  };
+
+  const previewSpatialStep = () => {
+    const r = session.spatialRequest;
+    const step = spatialStepPayload();
+    if (!project || !r || !step) return;
+    setError(null); setBusy(true); setSpatialStepProposal(null);
+    void previewSpatial(project.id, step.command, step.payload)
+      .then(setSpatialStepProposal)
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const applySpatialStep = () => {
+    const r = session.spatialRequest;
+    const step = spatialStepPayload();
+    if (!project || !r || !step || !spatialStepProposal) return;
+    void run(() => commitSpatial(project.id, step.command, step.payload)
+      .then(async () => {
+        setSpatialStepProposal(null);
+        let created = r.createdPathId;
+        if (r.stepIndex === 0) {
+          /* CommitResult carries no created-entity id — resolve the
+           * new path from the library listing by its created name. */
+          try {
+            const { listSpatialPaths } =
+              await import("../../../api/client");
+            const rows = await listSpatialPaths(project.id);
+            const want = String(step.payload.name ?? "");
+            const mine = rows.filter((p) => p.name === want).pop();
+            if (mine) created = mine.id;
+          } catch { /* unresolved id surfaces on the bind step */ }
+        }
+        patchSession({
+          spatialRequest: { ...r,
+            stepIndex: r.stepIndex + 1, createdPathId: created },
+          note: r.stepIndex + 1 >= r.stepLabels.length
+            ? "spatial plan complete — binding commits disabled " +
+              "(inert); enable it in the Spatial panel"
+            : `step ${r.stepIndex + 1} committed — ` +
+              `${r.stepLabels[r.stepIndex + 1]} next` });
+      }));
   };
 
   /** AVEP-2-I4 — stage a pinned preset apply from a recommendation or
@@ -279,6 +357,40 @@ export function AssistantPanel() {
   const interpret = () => {
     const text = session.prompt.trim();
     if (!text) return;
+    /* AVEP-3-I2 — prompts addressing spatial motion route to the
+     * bounded spatial grammar: shape/direction/duration/easing/mode/
+     * orientation/reverse → an ORDERED governed plan. Ambiguity and
+     * unsupported wording become issues, never mutations. */
+    if (SPATIAL_TRIGGER.test(text) && clip && detail) {
+      const sp = parseSpatialIntent(text, fps || 24);
+      const spPlan = sp.shape
+        ? planSpatial(sp, {
+            compW: project?.width || 1920,
+            compH: project?.height || 1080,
+            extentFrames: Math.max(1, extent),
+            clipStartLocal: Math.max(0, clipLocal), fps: fps || 24,
+            hasBinding: !!clip.spatial?.binding })
+        : null;
+      setParsed({ recipe: null, overrides: {},
+        understood: sp.understood,
+        issues: [...sp.issues, ...(spPlan?.issues ?? [])] });
+      if (spPlan?.ok) {
+        const discarded = discardAssistantStaged();
+        setSpatialStepProposal(null);
+        patchSession({
+          graphRequest: null, presetRequest: null,
+          spatialRequest: {
+            label: spPlan.steps.map((s) => s.label).join(" → "),
+            geometry: spPlan.geometry as unknown as
+              Record<string, unknown>,
+            ops: spPlan.ops.map((o) => ({ ...o, clip_id: clip.id })),
+            stepLabels: spPlan.steps.map((s) => s.label),
+            stepIndex: 0, createdPathId: null },
+          note: discarded ?? spPlan.explain[0] ?? null,
+          ...(discarded ? { stagedOpsJson: null } : {}) });
+      }
+      return;
+    }
     /* I2-QM (R03) — prompts addressing the graph selection route to
      * the bounded graph grammar; resolved ops pin the canonical
      * selection AT INTERPRET TIME (a later selection change cannot
@@ -689,6 +801,82 @@ export function AssistantPanel() {
                   data-testid="assistant-preset-preview">
                   Preview this preset apply
                 </button>
+              </div>
+            )}
+            {/* AVEP-3-I2 — ordered spatial plan: create → bind →
+                options commit as separate governed commands, strictly
+                in order, each with its own preview → Apply. */}
+            {session.spatialRequest && (
+              <div className="mt-2 rounded border border-line/60 bg-panel/50 p-2"
+                data-testid="assistant-spatial-plan">
+                <p className="text-muted">
+                  {session.spatialRequest.label}
+                </p>
+                <ol className="mt-1 space-y-0.5 text-muted">
+                  {session.spatialRequest.stepLabels.map((l, i) => (
+                    <li key={i}
+                      data-testid={`assistant-spatial-step-${i}`}
+                      className={i === session.spatialRequest!.stepIndex
+                        ? "text-fg" : i < session.spatialRequest!.stepIndex
+                          ? "text-faint line-through" : "text-faint"}>
+                      {i + 1}. {l}
+                      {i < session.spatialRequest!.stepIndex
+                        ? " — committed" : ""}
+                    </li>
+                  ))}
+                </ol>
+                {session.spatialRequest.stepIndex <
+                  session.spatialRequest.stepLabels.length ? (
+                  <>
+                    {spatialStepProposal && (
+                      <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
+                        data-testid="assistant-spatial-step-preview">
+                        <p className="text-amber-200">
+                          {spatialStepProposal.summary}
+                        </p>
+                        {(spatialStepProposal.warnings ?? [])
+                          .map((w, i) => (
+                            <p key={i} className="mt-0.5 text-amber-300">
+                              {w}</p>
+                          ))}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex gap-1">
+                      {spatialStepProposal ? (
+                        <button disabled={busy}
+                          onClick={applySpatialStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-spatial-step-apply">
+                          Apply step {session.spatialRequest.stepIndex + 1}
+                        </button>
+                      ) : (
+                        <button disabled={busy}
+                          onClick={previewSpatialStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-spatial-step-preview-btn">
+                          Preview step {
+                            session.spatialRequest.stepIndex + 1} — {
+                            session.spatialRequest.stepLabels[
+                              session.spatialRequest.stepIndex]}
+                        </button>
+                      )}
+                      {spatialStepProposal && (
+                        <button disabled={busy}
+                          onClick={() => setSpatialStepProposal(null)}
+                          className="rounded border border-line px-2.5 py-1 text-muted">
+                          Back
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-1 text-teal"
+                    data-testid="assistant-spatial-done">
+                    plan complete — the binding is disabled (inert);
+                    enable it in the Spatial panel when the motion is
+                    right
+                  </p>
+                )}
               </div>
             )}
           </section>
