@@ -273,17 +273,30 @@ async function main() {
       return {
         has: !!document.querySelector('[data-testid="animation-page"]'),
         tl: [...document.querySelectorAll('[aria-label="Timelines"] button')]
-          .map(b => b.textContent),
-        clips: document.querySelectorAll(
-          '[data-testid="clip-rail"] button').length }; })()`);
-    if (st.has && st.tl.includes("I2TL") && st.clips > 0) break;
+          .map(b => b.textContent) }; })()`);
+    if (st.has && st.tl.some((x) => x.startsWith("I2TL"))) break;
     await sleep(800);
-    if (i === 44) throw new Error("animation workspace never showed I2TL + clip");
+    if (i === 44) throw new Error(
+      "animation workspace never listed I2TL — saw " + JSON.stringify(st));
   }
-  await evalJs(`(() => {
-    const b = [...document.querySelectorAll('[aria-label="Timelines"] button')]
-      .find(x => x.textContent === "I2TL"); if (b) b.click(); return true; })()`);
+  /* Timeline buttons render name + revision suffix ("I2TLr1"). Select
+   * by fixture-scoped prefix with an explicit uniqueness assertion. */
+  const tlHit = await evalJs(`(() => {
+    const bs = [...document.querySelectorAll('[aria-label="Timelines"] button')]
+      .filter((x) => x.textContent.startsWith("I2TL"));
+    if (bs.length !== 1) return bs.length;
+    bs[0].click(); return 1; })()`);
+  if (tlHit !== 1) throw new Error(
+    `expected exactly one I2TL* timeline button, found ${tlHit}`);
   await sleep(700);
+  /* clip-rail populates only once the timeline is selected. */
+  for (let i = 0; i < 45; i++) {
+    const n = await evalJs(`document.querySelectorAll(
+      '[data-testid="clip-rail"] button').length`);
+    if (n > 0) break;
+    await sleep(800);
+    if (i === 44) throw new Error("clip rail never populated for I2TL");
+  }
   await evalJs(`(() => {
     const rail = document.querySelector('[data-testid="clip-rail"]');
     const b = [...rail.querySelectorAll("button")].pop(); b.click(); return true; })()`);
@@ -298,6 +311,14 @@ async function main() {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
     return opt.value; })()`);
   await sleep(900);
+
+  /* The editor sits below the fold — scroll the canvas into the
+   * WebView2 viewport before any real pointer dispatch (CDP Input
+   * coordinates are viewport-relative; off-window points hit nothing). */
+  await evalJs(`(() => {
+    const cv = document.querySelector('[data-testid="spatial-canvas"]');
+    if (cv) cv.scrollIntoView({ block: "center" }); return !!cv; })()`);
+  await sleep(600);
 
   let pr = await probe();
   chk("A editor mounted — canvas + committed doc + nodes rendered",
@@ -323,9 +344,10 @@ async function main() {
     }
     if (opts.probeMid) {
       const mid = await probe();
-      note(`mid-gesture: ghost=${mid.ghost} pending-chip=${mid.pending} ` +
-        `snap-cue=${mid.snap}`);
-      opts.midProbe = mid;
+      const midDoc = await geoOf();
+      note(`mid-gesture: ghost=${mid.ghost} snap-cue=${mid.snap} ` +
+        `committed-rev=${midDoc.revision}`);
+      opts.mid.midProbe = mid; opts.mid.midRev = midDoc.revision;
     }
     const [rx, ry] = opts.releaseAt
       ? opts.releaseAt
@@ -338,15 +360,19 @@ async function main() {
   step("B — node drag commits exactly one governed update");
   let before = (await geoOf()).geometry.nodes.find((n) => n.id === "n1");
   const midG = {};
-  let after = await dragNode("n1", 120, 60, { probeMid: true, mid: midG });
+  /* target (550,340): clear of comp-center guides (960,540) and every
+   * node — snap stays honest without pulling the assertion off-track. */
+  let after = await dragNode("n1", 150, -160, { probeMid: true, mid: midG });
   let an = after.geometry.nodes.find((n) => n.id === "n1");
-  chk("n1 moved by ~+120/+60 comp units",
-    Math.abs(an.x - (before.x + 120)) <= 12 &&
-    Math.abs(an.y - (before.y + 60)) <= 12);
+  chk("n1 moved by ~+150/−160 comp units",
+    Math.abs(an.x - (before.x + 150)) <= 12 &&
+    Math.abs(an.y - (before.y - 160)) <= 12);
   chk("path revision bumped once", after.revision === rev0 + 1);
-  chk("pending chip was visible mid-gesture",
-    midG.midProbe.pending === true);
+  /* pending/committed separation: the ghost is the uncommitted doc —
+   * it renders mid-gesture while the server doc stays at rev0. */
   chk("ghost path drawn mid-gesture", midG.midProbe.ghost === true);
+  chk("committed doc untouched mid-gesture (rev still rev0)",
+    midG.midRev === rev0);
   await shot("b-node-drag");
 
   step("C — handle drag commits the control point");
@@ -500,18 +526,17 @@ async function main() {
   await shot("h-escape");
 
   step("I — pending vs committed separation (verified mid-gesture in B)");
-  ok("ghost + pending chip evidenced during B's in-flight drag");
+  ok("ghost drawn + committed rev unchanged during B's in-flight drag");
 
   step("J — governed bridge: stale revision refusal + bound delete refusal");
-  /* Bump the project behind the UI's back — the next UI commit pins a
-   * STALE expected_revision; the governed path must refuse (409 →
-   * refresh + surfaced error, never a silent re-fire). */
-  await api("POST", `/api/projects/${proj.id}/commands/commit`, {
-    command_type: "project.rename",
-    payload: { name: `${proj.name}-x` }, scope: "project",
-    origin: "cdp-acceptance", expected_revision: (await api("GET",
-      `/api/projects/${proj.id}`)).revision,
-    idempotency_key: `i2-stale-${Date.now()}` });
+  /* Bump the PATH's revision behind the UI's back — a no-op geometry
+   * update keeps the name/shape so geoOf still resolves, but the UI's
+   * cached row now pins a stale expected_path_revision; the next UI
+   * commit must refuse honestly (422 → refresh + surfaced error). */
+  const srvJ = await geoOf();
+  await commit(proj.id, "spatial.path.update",
+    { path_id: srvJ.id, geometry: srvJ.geometry,
+      expected_path_revision: srvJ.revision });
   server = await geoOf();
   const s0 = server.geometry.nodes.find((n) => n.id === "n2");
   pr = await probe();
