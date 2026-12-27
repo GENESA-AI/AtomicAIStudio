@@ -7,6 +7,10 @@ declared-lossy downgrade — not localStorage presentation metadata.
 Built-in recipes remain frontend code, never rows.
 """
 
+import json
+import zipfile
+from pathlib import Path
+
 import pytest
 
 from tests.conftest import make_project, wait_for_job
@@ -160,3 +164,38 @@ def test_v10_application_refuses_v11_package(client):
         bad = client.post("/api/packages/import",
                           json={"package_path": str(pkg)})
     assert bad.status_code == 422 and "format_version 11" in bad.text
+
+
+def test_v11_reader_accepts_v10_package(client, tmp_path):
+    """A v11 reader accepts a valid v10 package with legacy defaults —
+    the new spatial_templates table simply has no rows to restore
+    (import reads entities.get(key, [])). The v11→v10 direction stays
+    refused; only forward reading is supported."""
+    pid = make_project(client)["id"]
+    _create(client, pid, "T")
+    _commit(client, pid, "backup.export", {"kind": "backup"})
+    job = client.get(f"/api/projects/{pid}/jobs").json()[0]
+    done = wait_for_job(client, pid, job["id"], timeout=120)
+    pkg = Path(done["result_json"]["package_path"])
+    with zipfile.ZipFile(pkg) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+
+    # Synthesize the package a v10 exporter would have produced: same
+    # entities minus the (then nonexistent) spatial_templates section.
+    v10 = tmp_path / "v10-pkg.atomicpkg"
+    manifest["format_version"] = 10
+    manifest["entities"].pop("spatial_templates", None)
+    with zipfile.ZipFile(pkg) as zin, \
+            zipfile.ZipFile(v10, "w", zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("manifest.json", json.dumps(manifest))
+        for n in zin.namelist():
+            if n.startswith("files/"):
+                zout.writestr(n, zin.read(n))
+
+    r = client.post("/api/packages/import", json={"package_path": str(v10)})
+    assert r.status_code == 200, r.text
+    done = wait_for_job(client, r.json()["project_id"], r.json()["job_id"],
+                        timeout=120)
+    assert done["status"] == "succeeded", done.get("error") or done
+    # everything except the absent table restored; templates default empty
+    assert _list(client, r.json()["project_id"]) == []

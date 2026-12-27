@@ -176,15 +176,37 @@ async function main() {
   step("attach — WebView2 CDP + live backend creds from the app");
   await attachWs();
   await send("Network.enable"); await send("Page.enable");
-  /* The app issues /api requests at boot — if it already booted idle,
-   * reload once so the sidecar creds are observable on the wire. */
-  try { await send("Page.reload", { ignoreCache: true }); } catch {}
-  await sleep(4500);
-  const t0 = Date.now();
-  while (!API || !TOKEN) {
-    if (Date.now() - t0 > 120000) throw new Error("no backend creds — is the app up?");
-    await sleep(800);
+  /* Primary: ask the shell directly — the app resolves its sidecar
+   * through the same get_backend_info Tauri command, so this is a
+   * deterministic read, not a timing-dependent network sniff. */
+  const direct = await evalJs(`(async () => {
+    try {
+      const t = (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke)
+        ? window.__TAURI_INTERNALS__
+        : (window.__TAURI__ && window.__TAURI__.core);
+      if (!t || !t.invoke) return null;
+      const i = await t.invoke("get_backend_info");
+      return (i && i.port) ? i : null;
+    } catch (e) { return null; } })()`);
+  if (direct && direct.port) {
+    API = `http://127.0.0.1:${direct.port}`; TOKEN = direct.token;
+    note(`creds via get_backend_info invoke — port ${direct.port}`);
   }
+  /* Fallback: the app issues /api requests at boot — reload once so
+   * the sidecar creds are observable on the wire. */
+  if (!API || !TOKEN) {
+    try { await send("Page.reload", { ignoreCache: true }); } catch {}
+    await sleep(4500);
+    const t0 = Date.now();
+    while (!API || !TOKEN) {
+      if (Date.now() - t0 > 90000) throw new Error("no backend creds — is the app up?");
+      await sleep(800);
+    }
+    note("creds via boot-request capture");
+  }
+  /* readiness gate: the captured creds must actually serve the API —
+   * a dead sidecar fails here, before any fixture work. */
+  await api("GET", "/api/projects");
   ok(`runtime: WebView2 page on :${PORT}, backend ${API}`);
   note(`env: DPR reported in probes; app is tauri dev (worktree build)`);
 
@@ -226,12 +248,12 @@ async function main() {
   ok(`fixture: project ${proj.id}, clip + path 'i2path' (3-node cubic)`);
 
   step("navigate — open the project in the Animation workspace");
-  /* Reload so the boot-time refreshProjects sees the fixture, then
-   * Projects → click the card by name → Animation workspace tab. */
-  try { await send("Page.reload", { ignoreCache: true }); } catch {}
-  await sleep(4000);
+  /* Boot reads location.hash once — set #projects BEFORE the reload
+   * so the fresh boot lands on the projects page AND its
+   * refreshProjects already sees the fixture created above. */
   await evalJs(`location.hash = "projects"; true`);
-  await sleep(1500);
+  try { await send("Page.reload", { ignoreCache: true }); } catch {}
+  await sleep(5000);
   for (let i = 0; i < 45; i++) {
     const hit = await evalJs(`(() => {
       const b = [...document.querySelectorAll("button")]
