@@ -65,6 +65,33 @@ export async function loraPreview(
 // SEC-A1: `assetFileUrl` (token-in-query URLs) was removed — asset bytes
 // must be fetched with the X-Atomic-Token header via fetchAssetObjectUrl.
 
+/** Identify the media container from leading bytes so blob URLs carry
+ * a truthful Content-Type. The backend serves `application/octet-stream`
+ * for every asset, and Chromium's media pipeline will not engage on an
+ * octet-stream blob (the element stalls in NETWORK_LOADING). */
+function sniffMediaType(buf: ArrayBuffer): string | null {
+  const b = new Uint8Array(buf.slice(0, 32));
+  const ascii = (o: number, n: number) =>
+    String.fromCharCode(...b.slice(o, o + n));
+  if (b.length < 8) return null;
+  if (ascii(4, 4) === "ftyp") {
+    const brand = ascii(8, 4);
+    if (brand === "qt  ") return "video/quicktime";
+    if (brand.startsWith("3gp")) return "video/3gpp";
+    if (brand === "M4A ") return "audio/mp4";
+    return "video/mp4";
+  }
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3)
+    return "video/webm";
+  if (ascii(0, 4) === "OggS") return "video/ogg";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE") return "audio/wav";
+  if (ascii(0, 4) === "fLaC") return "audio/flac";
+  if (b[0] === 0x89 && b[1] === 0x50) return "image/png";
+  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+  if (ascii(0, 3) === "GIF") return "image/gif";
+  return null;
+}
+
 /** Authenticated binary fetch for an asset file — the session token
  * travels in the request header, never in a URL, so nothing lands in
  * server access logs, browser history, or caches. Returns an object
@@ -78,7 +105,10 @@ export async function fetchAssetObjectUrl(
     { headers: { "X-Atomic-Token": token } },
   );
   if (!res.ok) throw new Error(`${res.status}`);
-  return URL.createObjectURL(await res.blob());
+  const buf = await res.arrayBuffer();
+  const mime = sniffMediaType(buf);
+  return URL.createObjectURL(
+    mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
 }
 
 /** Same authenticated fetch, returning raw bytes — for consumers that

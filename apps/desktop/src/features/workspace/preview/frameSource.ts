@@ -1,0 +1,291 @@
+/**
+ * AVEP-P1-I12 — frame sources: bounded, revision-verified decoded
+ * frames for the interactive composite.
+ *
+ * A video source is a muted <video> fed by an authenticated object URL
+ * (`fetchAssetObjectUrl` — the token stays in the request header).
+ * Frame identity is NEVER inferred from `seeked`/`currentTime` alone
+ * (R01): when `requestVideoFrameCallback` is available the presented
+ * frame's `mediaTime` is verified inside the expected presentation
+ * window; otherwise the source is marked `verified=false` and the
+ * coordinator surfaces the 'interactive (unverified mapping)' label.
+ */
+import { fetchAssetObjectUrl } from "../../../api/client";
+
+export interface Drawable {
+  /** CanvasImageSource for ctx.drawImage — element or frame. */
+  draw: CanvasImageSource | null;
+  w: number;
+  h: number;
+}
+
+export interface FrameResult {
+  ok: boolean;
+  /** Presented-frame verification status. */
+  verified: boolean;
+  reason?: string;
+  drawable?: Drawable;
+}
+
+const SEEK_TIMEOUT_MS = 2000;
+/** Presented-frame acceptance slack — mediaTime must land inside
+ * [winLo, winHi) widened by half a frame to absorb clock jitter; the
+ * window itself is frame-exact. */
+const VERIFY_SLACK_FRAMES = 0.5;
+
+type RVFCMeta = { mediaTime?: number; presentedFrames?: number };
+type VFCVideo = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: (n: number, m: RVFCMeta) => void) => number;
+};
+
+export const rvfcSupported = (): boolean =>
+  typeof HTMLVideoElement !== "undefined"
+  && typeof (HTMLVideoElement.prototype as VFCVideo)
+    .requestVideoFrameCallback === "function";
+
+export class VideoFrameSource {
+  private el: VFCVideo | null = null;
+  private url: string | null = null;
+  private readyP: Promise<void> | null = null;
+  private lastSeek = 0;
+  /** Did the last seek complete inside its verified window? */
+  verified = false;
+
+  constructor(
+    readonly projectId: string,
+    readonly assetId: string,
+    readonly fpsNum: number,
+    readonly fpsDen: number,
+  ) {}
+
+  /** Load bytes + metadata once. */
+  prepare(): Promise<void> {
+    if (this.readyP) return this.readyP;
+    this.readyP = (async () => {
+      const url = await fetchAssetObjectUrl(this.projectId, this.assetId);
+      this.url = url;
+      const el = document.createElement("video") as VFCVideo;
+      el.muted = true;
+      el.playsInline = true;
+      el.preload = "auto";
+      // rVFC only fires for elements that composite — park offscreen.
+      el.style.cssText = "position:fixed;left:-10000px;top:0;"
+        + "width:2px;height:2px;opacity:0;pointer-events:none";
+      el.setAttribute("aria-hidden", "true");
+      el.setAttribute("data-testid", `p1-src-${this.assetId.slice(-6)}`);
+      el.src = url;
+      document.body.appendChild(el);
+      this.el = el;
+      await new Promise<void>((res, rej) => {
+        const to = setTimeout(() => rej(new Error(
+          "metadata load timed out")), SEEK_TIMEOUT_MS * 3);
+        el.onloadedmetadata = () => { clearTimeout(to); res(); };
+        el.onerror = () => {
+          clearTimeout(to);
+          rej(new Error(`media error ${el.error?.code ?? "?"}`));
+        };
+      });
+    })();
+    return this.readyP;
+  }
+
+  /** Seeks on this element serialize — concurrent callers supersede
+   * each other at the gate but never interleave `currentTime` writes
+   * and rVFC registrations (that storms the media pipeline). */
+  private seekTail: Promise<unknown> = Promise.resolve();
+
+  /** Decode frame `idx` (0-based source frame at fpsNum/fpsDen).
+   * Seeks to mid-frame, awaits `seeked`, then — where rVFC exists —
+   * verifies the NEXT presented frame's mediaTime inside [winLo,winHi).
+   * Returns the drawable + verification status. */
+  async frameAt(
+    idx: number, winLo: number, winHi: number, gen: number,
+    isCurrent: (g: number) => boolean,
+  ): Promise<FrameResult> {
+    await this.prepare();
+    if (!isCurrent(gen)) return { ok: false, verified: false,
+      reason: "superseded" };
+    const el = this.el;
+    if (!el || el.videoWidth <= 0) {
+      return { ok: false, verified: false,
+        reason: "video element has no decoded dimensions" };
+    }
+    const run = this.seekTail.then(
+      () => this.seekAndVerify(el, idx, winLo, winHi, gen, isCurrent));
+    this.seekTail = run.catch(() => { /* tail survives results */ });
+    return run;
+  }
+
+  private async seekAndVerify(
+    el: VFCVideo, idx: number, winLo: number, winHi: number,
+    gen: number, isCurrent: (g: number) => boolean,
+  ): Promise<FrameResult> {
+    if (this.el !== el || !isCurrent(gen)) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    const target = (idx + 0.5) * this.fpsDen / this.fpsNum;
+    this.lastSeek++;
+    const seq = this.lastSeek;
+    // Register rVFC BEFORE seeking — the callback must already be
+    // pending when the post-seek frame presents; registering after
+    // 'seeked' misses the only presentation a paused video makes.
+    let verifyP: Promise<string | null> | null = null;
+    if (typeof el.requestVideoFrameCallback === "function") {
+      verifyP = new Promise<string | null>((res) => {
+        const to = setTimeout(
+          () => res("presented-frame callback never fired — "
+            + "frame identity unverified"),
+          SEEK_TIMEOUT_MS);
+        el.requestVideoFrameCallback!((_n, meta) => {
+          clearTimeout(to);
+          const mt = meta?.mediaTime;
+          const slack = VERIFY_SLACK_FRAMES * this.fpsDen / this.fpsNum;
+          res(typeof mt === "number"
+            && mt >= winLo - slack && mt < winHi + slack
+            ? null : "presented frame outside the expected window");
+        });
+      });
+    }
+    el.currentTime = target;
+    await new Promise<void>((res) => {
+      const to = setTimeout(res, SEEK_TIMEOUT_MS);
+      const done = () => { clearTimeout(to); res(); };
+      el.addEventListener("seeked", done, { once: true });
+    });
+    if (!isCurrent(gen) || seq !== this.lastSeek) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    // Verification: the presented frame's mediaTime must sit inside
+    // the expected window (widened by the declared slack).
+    const verifyFail = verifyP ? await verifyP
+      : "requestVideoFrameCallback unavailable — frame identity unverified";
+    const verified = verifyFail === null;
+    if (!isCurrent(gen) || seq !== this.lastSeek) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    this.verified = verified;
+    return {
+      ok: true, verified,
+      reason: verifyFail ?? undefined,
+      drawable: { draw: el, w: el.videoWidth, h: el.videoHeight },
+    };
+  }
+
+  /** Current presented frame without seeking (playback compositing). */
+  current(): Drawable | null {
+    const el = this.el;
+    if (!el || el.videoWidth <= 0) return null;
+    return { draw: el, w: el.videoWidth, h: el.videoHeight };
+  }
+
+  /** Element access for transport (play/drift). */
+  element(): VFCVideo | null { return this.el; }
+
+  dispose(): void {
+    const el = this.el;
+    this.el = null;
+    this.readyP = null;
+    if (el) {
+      el.onloadedmetadata = null; el.onerror = null;
+      try { el.pause(); } catch { /* */ }
+      el.remove();
+      el.removeAttribute("src");
+      try { el.load(); } catch { /* */ }
+    }
+    if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
+  }
+}
+
+export class ImageFrameSource {
+  private img: HTMLImageElement | null = null;
+  private url: string | null = null;
+  private readyP: Promise<void> | null = null;
+
+  constructor(
+    readonly projectId: string, readonly assetId: string,
+  ) {}
+
+  prepare(): Promise<void> {
+    if (this.readyP) return this.readyP;
+    this.readyP = (async () => {
+      const url = await fetchAssetObjectUrl(this.projectId, this.assetId);
+      this.url = url;
+      const img = new Image();
+      img.src = url;
+      this.img = img;
+      if (img.decode) await img.decode();
+      else await new Promise<void>((res, rej) => {
+        img.onload = () => res();
+        img.onerror = () => rej(new Error("image decode failed"));
+      });
+    })();
+    return this.readyP;
+  }
+
+  async frameAt(
+    _idx: number, _lo: number, _hi: number, gen: number,
+    isCurrent: (g: number) => boolean,
+  ): Promise<FrameResult> {
+    await this.prepare();
+    if (!isCurrent(gen)) return { ok: false, verified: false,
+      reason: "superseded" };
+    const img = this.img;
+    if (!img || !img.complete || img.naturalWidth <= 0) {
+      return { ok: false, verified: false,
+        reason: "image has no decoded dimensions" };
+    }
+    return { ok: true, verified: true,
+      drawable: { draw: img, w: img.naturalWidth,
+        h: img.naturalHeight } };
+  }
+
+  current(): Drawable | null {
+    const img = this.img;
+    if (!img || img.naturalWidth <= 0) return null;
+    return { draw: img, w: img.naturalWidth, h: img.naturalHeight };
+  }
+
+  dispose(): void {
+    this.img = null; this.readyP = null;
+    if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
+  }
+}
+
+export type FrameSource = VideoFrameSource | ImageFrameSource;
+
+/** Bounded LRU pool (Package H): at most `cap` live sources; evicting
+ * the least-recently-used disposes element + object URL. */
+export class SourcePool {
+  private sources = new Map<string, FrameSource>();
+  private lru: string[] = [];
+
+  constructor(readonly cap: number,
+    private readonly make: (clipId: string) => FrameSource) {}
+
+  get(clipId: string): FrameSource {
+    let s = this.sources.get(clipId);
+    if (!s) {
+      s = this.make(clipId);
+      this.sources.set(clipId, s);
+    }
+    this.lru = [clipId, ...this.lru.filter((k) => k !== clipId)];
+    while (this.lru.length > this.cap) {
+      const evict = this.lru.pop()!;
+      this.sources.get(evict)?.dispose();
+      this.sources.delete(evict);
+    }
+    return s;
+  }
+
+  /** Existing source without creating/touching LRU. */
+  peek(clipId: string): FrameSource | undefined {
+    return this.sources.get(clipId);
+  }
+
+  disposeAll(): void {
+    for (const s of this.sources.values()) s.dispose();
+    this.sources.clear(); this.lru = [];
+  }
+
+  get size(): number { return this.sources.size; }
+}
