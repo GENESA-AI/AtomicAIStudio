@@ -1818,6 +1818,17 @@ export interface ClipSpatialState {
   binding: SpatialBindingRow | null;
 }
 
+/** AVEP-3-I3 — a cameraspec/v1 keyframe. Persisted keys carry their
+ * backend id; staged keys inside a validated spec may be id-less
+ * (provisional — the backend assigns ids at commit). */
+export interface CameraKeyframe {
+  id: string | null;
+  frame: number;
+  value: number;
+  interp: "hold" | "linear" | "ease_in_out" | string;
+  curve?: Record<string, unknown> | null;
+}
+
 /** AVEP-3-I3 — the camera's embedded motion-path binding: a
  * spatialbind/v1-shaped sub-document (no row identity; ownership is
  * the camera spec). Validated by the unchanged spatial contract. */
@@ -1835,14 +1846,14 @@ export interface CameraPathBinding {
   time_domain: string;
   origin_tl_frames: number;
   static_progress: number | null;
-  keys: AnimKeyframe[];
+  keys: CameraKeyframe[];
 }
 
 /** AVEP-3-I3 — cameraspec/v1 channel state for one camera parameter
  * (cx, cy, zoom, rotation_deg, anchor_x, anchor_y). */
 export interface CameraChannelState {
   static_value: number | null;
-  keys: AnimKeyframe[];
+  keys: CameraKeyframe[];
   enabled: boolean;
 }
 

@@ -32,8 +32,14 @@ import { evaluate, makeChannel, type Channel, type Keyframe }
   from "./animEval";
 import { evalBinding, type SpatialPathDoc } from "./spatialEval";
 import type {
-  CameraPathBinding, CameraSpec,
+  CameraChannelState, CameraKeyframe, CameraPathBinding,
+  CameraSpec,
 } from "../../../api/types";
+
+/** Staged/persisted key shape — persisted keys carry their backend
+ * id, provisional staged keys may be id-less (assigned at commit). */
+type StagedKey = { id?: string | null; frame: number; value: number;
+                   interp?: string; curve?: Keyframe["curve"] };
 
 export const CONTRACT = "cameraspec/v1";
 export const SCHEMA_VERSION = 1;
@@ -110,7 +116,7 @@ export function checkParams(params: unknown): Record<string, number> {
 /** The canonical mechanics channel for one camera parameter. */
 export function channel(param: string, f?: {
   static_value?: number | null;
-  keys?: Keyframe[];
+  keys?: readonly StagedKey[];
   enabled?: boolean;
 }): Channel {
   const b = CAMERA_PARAMS[param];
@@ -119,7 +125,8 @@ export function channel(param: string, f?: {
     CARRIER_PARAM,
     (f?.keys ?? []).map((k) => ({
       id: k.id ?? null, frame: k.frame, value: k.value,
-      interp: k.interp, curve: k.curve,
+      interp: (k.interp ?? "linear") as Keyframe["interp"],
+      curve: k.curve,
     })),
     { time_domain: CHANNEL_TIME_DOMAIN as Channel["time_domain"],
       enabled: f?.enabled ?? true,
@@ -129,7 +136,8 @@ export function channel(param: string, f?: {
 
 const KEY_FIELDS = new Set(["id", "frame", "value", "interp", "curve"]);
 
-function validateChannelState(param: string, chd: unknown) {
+function validateChannelState(param: string,
+                              chd: unknown): CameraChannelState {
   if (chd === null || typeof chd !== "object" || Array.isArray(chd)) {
     fail(`channels.${param} must be an object`);
   }
@@ -139,34 +147,43 @@ function validateChannelState(param: string, chd: unknown) {
       fail(`channels.${param}: unknown field(s) ${k}`);
     }
   }
-  const enabled = o.enabled ?? true;
-  if (typeof enabled !== "boolean") {
+  const enabledIn = o.enabled ?? true;
+  if (typeof enabledIn !== "boolean") {
     fail(`channels.${param}.enabled must be a boolean`);
   }
-  let sv = o.static_value ?? null;
-  if (sv !== null) sv = checkValue(param, sv, "static_value");
-  let keysIn = o.keys;
-  if (keysIn === null || keysIn === undefined) keysIn = [];
-  if (!Array.isArray(keysIn)) {
+  const enabled = enabledIn as boolean;
+  let sv: number | null = null;
+  const svIn = o.static_value ?? null;
+  if (svIn !== null) sv = checkValue(param, svIn, "static_value");
+  const keysInRaw = o.keys ?? [];
+  if (!Array.isArray(keysInRaw)) {
     fail(`channels.${param}.keys must be an array`);
   }
+  const keysIn = keysInRaw as unknown[];
   if (keysIn.length > CAMERA_MAX_KEYS_PER_CHANNEL) {
     fail(`channel '${param}' exceeds ${CAMERA_MAX_KEYS_PER_CHANNEL} keys`);
   }
-  const keys = keysIn.map((k, i) => {
+  const keys: CameraKeyframe[] = keysIn.map((k: unknown, i: number) => {
     if (k === null || typeof k !== "object" || Array.isArray(k)) {
       fail(`channels.${param}.keys[${i}] must be an object`);
     }
-    for (const kk of Object.keys(k)) {
+    const ko = k as Record<string, unknown>;
+    for (const kk of Object.keys(ko)) {
       if (!KEY_FIELDS.has(kk)) {
         fail(`channels.${param}.keys[${i}]: unknown field(s) ${kk}`);
       }
     }
-    let v = k.value ?? null;
-    if (v !== null) v = checkValue(param, v, `keys[${i}].value`);
-    return { id: k.id ?? null, frame: k.frame, value: v,
-             interp: k.interp ?? "linear", curve: k.curve ?? null } as
-      Keyframe;
+    let v: number | null = null;
+    const vIn = ko.value ?? null;
+    if (vIn !== null) v = checkValue(param, vIn, `keys[${i}].value`);
+    // The backend's carrier mechanics refuse a missing key value —
+    // mirror the same refusal here (fail-closed).
+    if (v === null) fail(`channels.${param}.keys[${i}].value must be a number`);
+    const frame = finite(ko.frame, `keys[${i}].frame`);
+    return { id: (ko.id ?? null) as string | null, frame,
+             value: v as number,
+             interp: (ko.interp ?? "linear") as CameraKeyframe["interp"],
+             curve: (ko.curve ?? null) as CameraKeyframe["curve"] };
   });
   // Contract mechanics (ordering, interp modes, curve/tangent
   // metadata, analytic bezier bound checks) via the pos_x carrier.
@@ -198,10 +215,11 @@ export function validatePathBinding(state: unknown): CameraPathBinding | null {
     fail(`path binding: unsupported binding contract version ` +
          `${String(o.version)}`);
   }
-  const pid = o.path_id ?? null;
-  if (pid !== null && (typeof pid !== "string" || !pid)) {
+  const pidIn = o.path_id ?? null;
+  if (pidIn !== null && (typeof pidIn !== "string" || !pidIn)) {
     fail("path binding requires path_id");
   }
+  const pid: string | null = pidIn as string | null;
   const enabled = o.enabled ?? false;
   if (typeof enabled !== "boolean") fail("path binding: enabled must be a boolean");
   const mode = o.mode ?? "parametric";
@@ -230,7 +248,7 @@ export function validatePathBinding(state: unknown): CameraPathBinding | null {
     static_progress: o.static_progress === null
       || o.static_progress === undefined
       ? null : finite(o.static_progress, "static_progress"),
-    keys: (o.keys ?? []) as Keyframe[],
+    keys: (o.keys ?? []) as CameraKeyframe[],
   };
 }
 

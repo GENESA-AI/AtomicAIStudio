@@ -350,18 +350,18 @@ export function AssistantPanel() {
     const command = r.stepCommands[r.stepIndex];
     const camId = r.createdCameraId ?? r.targetCameraId;
     if (command === "camera.create") {
-      return { command: command as const,
+      return { command: "camera.create" as const,
         payload: createCameraPayload({ name: r.newCameraName! }) };
     }
     if (command === "camera.ops") {
       if (!camId) return null;
-      return { command: command as const,
+      return { command: "camera.ops" as const,
         payload: cameraOpsPayload({ cameraId: camId,
           ops: r.ops as Parameters<typeof cameraOpsPayload>[0]["ops"] }) };
     }
     if (command === "timeline.camera.assign") {
       if (!camId) return null;
-      return { command: command as const,
+      return { command: "timeline.camera.assign" as const,
         payload: assignCameraPayload({ detail,
           shotId: r.assign === "shot" ? r.shotId : null,
           cameraId: camId }) };
