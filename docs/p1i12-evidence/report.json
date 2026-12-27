@@ -1,0 +1,369 @@
+{
+  "checks": [
+    [
+      "attached state is degraded (refused clip present)",
+      true,
+      ""
+    ],
+    [
+      "interactive fidelity label",
+      true,
+      ""
+    ],
+    [
+      "CP1 frame 20 → src idx 30 (in=10+cf20)",
+      true,
+      "idx=30"
+    ],
+    [
+      "CP1 frame 99 (last of clip) → src idx 109",
+      true,
+      "idx=109"
+    ],
+    [
+      "CP1 frame 0 → src idx 10",
+      true,
+      "idx=10"
+    ],
+    [
+      "CP1 animated clip frame 105 decodes src idx 15 at transform-shifted grid",
+      true,
+      "idx=15"
+    ],
+    [
+      "CP1 anim clip boundary cf=29 → src idx 39 at +32/+20",
+      true,
+      "idx=39"
+    ],
+    [
+      "CP1 30000/1001 in 24fps tl: cf10 → src idx 32",
+      true,
+      "idx=32"
+    ],
+    [
+      "CP1 frac boundary cf0 → src idx 20",
+      true,
+      "idx=20"
+    ],
+    [
+      "CP1 top-lane image occludes bottom video at 52",
+      true,
+      "px=0,192,127"
+    ],
+    [
+      "CP1 refused clip draws the placeholder (not silence)",
+      true,
+      "px=32,36,48"
+    ],
+    [
+      "CP1 boundary n=100 enters anim clip (idx10)",
+      true,
+      "idx=10"
+    ],
+    [
+      "CP1 rapid requests: final lands idx=26 (cf16+in10 — last wins)",
+      true,
+      "ret=,,16 idx=26"
+    ],
+    [
+      "CP1 stale revision rejects the request before paint",
+      true,
+      "ret=null state=stale"
+    ],
+    [
+      "CP1 refusal diagnostics surfaced in UI",
+      true,
+      "1 notice"
+    ],
+    [
+      "CP1 rVFC frame verification active (label never downgraded)",
+      true,
+      "fidelity=interactive — approximate"
+    ],
+    [
+      "CP2 playback runs — frame advanced",
+      true,
+      "{\"ts\":\"playing\",\"frame\":30,\"eng\":\"playing\"}"
+    ],
+    [
+      "CP2 audio clock engaged (engine playing)",
+      true,
+      "eng=playing"
+    ],
+    [
+      "CP2 audio-clock rate drift ≤ 0.15s over ~2s",
+      true,
+      "max=0.006s rate=1.001"
+    ],
+    [
+      "CP2 audio-authority drift ≤ 0.10s",
+      true,
+      "max=0.000s"
+    ],
+    [
+      "CP2 pause freezes the position",
+      true,
+      "80 → 80"
+    ],
+    [
+      "CP2 step +1 lands exact src idx 11",
+      true,
+      "idx=11"
+    ],
+    [
+      "CP2 step +2 lands exact src idx 12",
+      true,
+      "idx=12"
+    ],
+    [
+      "CP2 step +3 lands exact src idx 13",
+      true,
+      "idx=13"
+    ],
+    [
+      "CP2 step -1 lands idx 12",
+      true,
+      ""
+    ],
+    [
+      "CP2 seek(30) lands the playhead",
+      true,
+      "frame=30"
+    ],
+    [
+      "CP2 seek(30) canvas shows src idx 40",
+      true,
+      ""
+    ],
+    [
+      "CP2 rapid seeks: final request wins (frame 80)",
+      true,
+      "80"
+    ],
+    [
+      "CP2 post-supersession canvas shows src idx 90",
+      true,
+      "idx=90"
+    ],
+    [
+      "CP2 stop rewinds to 0",
+      true,
+      "frame=0"
+    ],
+    [
+      "CP2 end-of-timeline → 'ended' at program end (288)",
+      true,
+      "{\"ts\":\"ended\",\"frame\":288}"
+    ],
+    [
+      "CP2 29.97 tl frame 30 → src idx 30 (1:1 rate)",
+      true,
+      "idx=30"
+    ],
+    [
+      "CP2 fractional-fps playback advances (~45f/1.5s)",
+      true,
+      "{\"ts\":\"playing\",\"frame\":43}"
+    ],
+    [
+      "CP2 bounded decoded sources (≤6)",
+      true,
+      "{\"sources\":1,\"cvW\":128}"
+    ]
+  ],
+  "cp1": [
+    [
+      "frame 20 → src idx 30 (in=10+cf20)",
+      true,
+      "idx=30"
+    ],
+    [
+      "frame 99 (last of clip) → src idx 109",
+      true,
+      "idx=109"
+    ],
+    [
+      "frame 0 → src idx 10",
+      true,
+      "idx=10"
+    ],
+    [
+      "animated clip frame 105 decodes src idx 15 at transform-shifted grid",
+      true,
+      "idx=15"
+    ],
+    [
+      "anim clip boundary cf=29 → src idx 39 at +32/+20",
+      true,
+      "idx=39"
+    ],
+    [
+      "30000/1001 in 24fps tl: cf10 → src idx 32",
+      true,
+      "idx=32"
+    ],
+    [
+      "frac boundary cf0 → src idx 20",
+      true,
+      "idx=20"
+    ],
+    [
+      "top-lane image occludes bottom video at 52",
+      true,
+      "px=0,192,127"
+    ],
+    [
+      "refused clip draws the placeholder (not silence)",
+      true,
+      "px=32,36,48"
+    ],
+    [
+      "boundary n=100 enters anim clip (idx10)",
+      true,
+      "idx=10"
+    ],
+    [
+      "rapid requests: final lands idx=26 (cf16+in10 — last wins)",
+      true,
+      "ret=,,16 idx=26"
+    ],
+    [
+      "stale revision rejects the request before paint",
+      true,
+      "ret=null state=stale"
+    ],
+    [
+      "refusal diagnostics surfaced in UI",
+      true,
+      "1 notice"
+    ],
+    [
+      "rVFC frame verification active (label never downgraded)",
+      true,
+      "fidelity=interactive — approximate"
+    ]
+  ],
+  "cp2": [
+    [
+      "playback runs — frame advanced",
+      true,
+      "{\"ts\":\"playing\",\"frame\":30,\"eng\":\"playing\"}"
+    ],
+    [
+      "audio clock engaged (engine playing)",
+      true,
+      "eng=playing"
+    ],
+    [
+      "audio-clock rate drift ≤ 0.15s over ~2s",
+      true,
+      "max=0.006s rate=1.001"
+    ],
+    [
+      "audio-authority drift ≤ 0.10s",
+      true,
+      "max=0.000s"
+    ],
+    [
+      "pause freezes the position",
+      true,
+      "80 → 80"
+    ],
+    [
+      "step +1 lands exact src idx 11",
+      true,
+      "idx=11"
+    ],
+    [
+      "step +2 lands exact src idx 12",
+      true,
+      "idx=12"
+    ],
+    [
+      "step +3 lands exact src idx 13",
+      true,
+      "idx=13"
+    ],
+    [
+      "step -1 lands idx 12",
+      true,
+      ""
+    ],
+    [
+      "seek(30) lands the playhead",
+      true,
+      "frame=30"
+    ],
+    [
+      "seek(30) canvas shows src idx 40",
+      true,
+      ""
+    ],
+    [
+      "rapid seeks: final request wins (frame 80)",
+      true,
+      "80"
+    ],
+    [
+      "post-supersession canvas shows src idx 90",
+      true,
+      "idx=90"
+    ],
+    [
+      "stop rewinds to 0",
+      true,
+      "frame=0"
+    ],
+    [
+      "end-of-timeline → 'ended' at program end (288)",
+      true,
+      "{\"ts\":\"ended\",\"frame\":288}"
+    ],
+    [
+      "29.97 tl frame 30 → src idx 30 (1:1 rate)",
+      true,
+      "idx=30"
+    ],
+    [
+      "fractional-fps playback advances (~45f/1.5s)",
+      true,
+      "{\"ts\":\"playing\",\"frame\":43}"
+    ],
+    [
+      "bounded decoded sources (≤6)",
+      true,
+      "{\"sources\":1,\"cvW\":128}"
+    ]
+  ],
+  "drift": {
+    "workload": "P1I12 timeline — 3 counter clips + marker video + tone, 24fps",
+    "runtime": "WebView2 (Chromium) — real <video> decode + canvas",
+    "fps": "24/1",
+    "samples": 10,
+    "declaredThresholdS": 0.15,
+    "maxRateDriftVsWallS": 0.0062,
+    "playbackRateVsWall": 1.0011,
+    "maxTransportVsAudioS": 0,
+    "frames": [
+      35,
+      40,
+      45,
+      50,
+      55,
+      60,
+      65,
+      70,
+      75,
+      80
+    ]
+  },
+  "detail": {
+    "revision": 16,
+    "fps": "24/1",
+    "clips": 6
+  },
+  "attach": {
+    "state": "degraded",
+    "fidelity": "interactive — approximate"
+  }
+}

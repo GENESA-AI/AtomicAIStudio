@@ -20,6 +20,7 @@ import type { ManifestResult } from "./waveform";
 import { AudioPreviewEngine, renderPlanOffline } from "./audioPreview";
 import type { PreviewState } from "./audioPreview";
 import { buildPreviewPlan } from "./previewPlan";
+import { PreviewPlayer } from "./preview/PreviewPlayer";
 
 /** N1-B — multitrack timeline editor: lanes with track controls,
  * ruler + playhead, zoom/scroll, and pixel-exact drag placement.
@@ -106,6 +107,10 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
   useEffect(() => {
     useApp.getState().setEditFrame(playheadF);
   }, [playheadF]);
+  // P1-I12 — external writers (the preview transport) also move the
+  // shared playhead; mirror it back so the ruler stays authoritative.
+  const sharedFrame = useApp((s) => s.editFrame);
+  useEffect(() => { setPlayheadF(sharedFrame); }, [sharedFrame]);
   useEffect(() => {
     useApp.getState().selectEditClip(selClipId);
   }, [selClipId]);
@@ -977,6 +982,10 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
        * before) rather than crushing the ruler to unusability. */}
       <div className="flex flex-wrap items-start gap-4">
       <div className="min-w-[min(440px,100%)] flex-1">
+      {/* AVEP-P1-I12 — shared decoded-frame preview + transport; owns
+       * the same engine the audio-preview buttons use via `preview` */}
+      <PreviewPlayer detail={detail}
+        projectId={detail.project_id} engine={preview} />
       {/* toolbar */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="Zoom">

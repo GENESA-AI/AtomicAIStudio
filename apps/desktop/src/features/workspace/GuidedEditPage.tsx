@@ -13,6 +13,7 @@ import {
   isStaleError, opAnimEnable, opAnimSet, opTransformSet, previewOp,
 } from "./anim/animBridge";
 import type { AnimOp } from "./anim/animBridge";
+import { PreviewPlayer } from "./preview/PreviewPlayer";
 
 /** AVEP-1-I4 — Guided Edit workspace.
  *
@@ -48,6 +49,10 @@ export function GuidedEditPage() {
   useEffect(() => {
     storeFrame(editFrame);
   }, [editFrame, storeFrame]);
+  // P1-I12 — the shared preview transport also writes the playhead;
+  // mirror it back so the step-3 readout stays authoritative.
+  const sharedFrame = useApp((s) => s.editFrame);
+  useEffect(() => { setEditFrame(sharedFrame); }, [sharedFrame]);
   // I4-Q — the compatible selection set follows the focused clip for
   // cross-workspace coherence.
   useEffect(() => {
@@ -317,6 +322,15 @@ export function GuidedEditPage() {
                 ? " (outside the clip)" : ""}
             </span>
           </div>
+        </section>
+      )}
+
+      {/* preview — shared decoded-frame player (AVEP-P1-I12): shows
+       * the committed composite at the shared playhead; pending
+       * guided proposals never paint. */}
+      {selTl && detail && project && (
+        <section className="mt-3">
+          <PreviewPlayer detail={detail} projectId={project.id} />
         </section>
       )}
 

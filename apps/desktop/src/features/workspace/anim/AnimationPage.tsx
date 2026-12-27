@@ -27,6 +27,7 @@ import { GraphKeyPanel } from "./GraphKeyPanel";
 import { AnimOpsPanel } from "./AnimOpsPanel";
 import { PresetLibrary } from "./PresetLibrary";
 import { TransformInspector } from "./TransformInspector";
+import { PreviewPlayer } from "../preview/PreviewPlayer";
 
 /** AVEP-1-I4 — Animation workspace.
  *
@@ -95,6 +96,10 @@ export function AnimationPage() {
   useEffect(() => {
     storeFrame(editFrame);
   }, [editFrame, storeFrame]);
+  // P1-I12 — the shared preview transport also writes the playhead;
+  // mirror it back so the scrub row stays authoritative.
+  const sharedFrame = useApp((s) => s.editFrame);
+  useEffect(() => { setEditFrame(sharedFrame); }, [sharedFrame]);
   useEffect(() => {
     useApp.getState().selectEditClips(selClipIds);
   }, [selClipIds]);
@@ -485,6 +490,16 @@ export function AnimationPage() {
                   ? ` · clip-local ${clipLocal}f` : ""}
               </span>
             </div>
+
+            {/* preview — shared decoded-frame player (AVEP-P1-I12):
+             * committed composite at the shared playhead; staged
+             * animation proposals never paint. */}
+            {project && (
+              <div className="mt-3">
+                <PreviewPlayer detail={detail}
+                  projectId={project.id} />
+              </div>
+            )}
 
             {/* clip rail — the shared clip selection */}
             <div className="mt-3 rounded border border-line bg-card p-2">
