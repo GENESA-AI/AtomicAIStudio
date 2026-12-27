@@ -502,6 +502,34 @@ describe("templates", () => {
   });
 });
 
+describe("viewport pan — R4 regression (deferred updater)", () => {
+  /* QM-R3-F02: the functional setViewport updater read drag.last after
+   * it was synchronously mutated — cursor's setState in the same event
+   * made the queue non-empty, so the updater deferred and every delta
+   * was 0: pan was a deterministic no-op. Regression coverage: a real
+   * pointer pan must move the rendered viewport and never commit. */
+  it("pan drag remaps the rendered viewport without any commit",
+    async () => {
+      mount(false);
+      const c = canvas();
+      const n1 = () => parseFloat(
+        screen.getByTestId("node-n1").getAttribute("cx")!);
+      const before = n1();
+      fireEvent.click(screen.getByTestId("tool-pan"));
+      fireEvent.pointerDown(c, pt(0, 0));
+      fireEvent.pointerMove(c, pt(15, 30));
+      fireEvent.pointerUp(c, pt(15, 30));
+      await new Promise((r) => setTimeout(r, 10));
+      /* comp drag +15 → viewport.cx −15 → n1's rendered cx shifts
+       * +15·(1/3) = +5. The old defect left it byte-identical: the
+       * deferred functional updater read d.last after the synchronous
+       * mutation, so every delta evaluated to 0. */
+      expect(n1() - before).toBeCloseTo(5, 0);
+      expect(commitSpatial).not.toHaveBeenCalled();
+      cleanup();
+    });
+});
+
 describe("progress lane — bound clip", () => {
   it("renders keys + playhead and commits progress ops", async () => {
     mount(true);

@@ -1,0 +1,23 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 55074
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:55074
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 591f9fae-3d9b-4160-a695-15b0650bf2bd, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+   … path selection: selected
+   OK — A editor mounted — canvas + committed doc + nodes rendered: OK
+   … canvas 531×256 css-px · DPR 1
+   … focused execution: C only
+[4] C — handle drag commits the control point
+   OK — handles render for the selected node: OK
+   OK — s1.c2 handle located in the DOM: OK
+   OK — pending gesture — ghost drawn, committed doc untouched: OK
+   … c2 committed at 960.0,170.9 · independent: release client 773.9,369.4 → comp 932.0,172.3 → primary 960.0,172.3 candidates (932,172) (960,172) (930,170) (fit residual 0.00, tolComp 33.8, comp 1920×1080) · app-readout 932.6,170.9 Δ1.6
+   OK — independent expectation: c2 within EPS of a legal snap of the derived release comp: OK
+   OK — one governed commit — revision bumped exactly once: OK
+   OK — anchors + unrelated geometry unchanged: OK
+   … post-check state: editor-dis=true page-busy=absent
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS C — handle drag commits the control point

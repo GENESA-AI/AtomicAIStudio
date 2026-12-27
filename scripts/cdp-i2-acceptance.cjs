@@ -457,7 +457,14 @@ async function main() {
     return geoOf();
   };
 
-  await runCheck("B — node drag commits exactly one governed update", async () => {
+  /* Focused mode (R4): I2_FOCUS=C runs fixture+nav+A+C only —
+   * unaffected retained checks are not repeated. */
+  const FOCUS = (process.env.I2_FOCUS || "")
+    .toUpperCase().split(",").map((s) => s.trim()).filter(Boolean);
+  const want = (name) => !FOCUS.length || FOCUS.includes(name);
+  if (FOCUS.length) note(`focused execution: ${FOCUS.join("+")} only`);
+
+  if (want("B")) await runCheck("B — node drag commits exactly one governed update", async () => {
   let before = (await geoOf()).geometry.nodes.find((n) => n.id === "n1");
   /* target (550,340): clear of comp-center guides (960,540) and every
    * node — snap stays honest without pulling the assertion off-track. */
@@ -475,7 +482,7 @@ async function main() {
   await shot("b-node-drag");
   });
 
-  await runCheck("C — handle drag commits the control point", async () => {
+  if (want("C")) await runCheck("C — handle drag commits the control point", async () => {
   /* select n2 → its handles render; drag s1.c2. */
   pr = await probe(); server = await geoOf();
   let [hx, hy] = nodeClient(pr, "n2");
@@ -501,17 +508,24 @@ async function main() {
     })()`);
   chk("s1.c2 handle located in the DOM", !!hpt);
   const [hpx0, hpy0, cvx0, cvy0] = hpt;
+  /* Exact before-gesture doc/revision for the preservation asserts. */
+  const docBefore = server.geometry;
+  const revBefore = server.revision;
   await mouse("mousePressed", hpx0, hpy0, { click: 1 });
   await sleep(80);
   for (let i = 1; i <= 6; i++)
     await mouse("mouseMoved", hpx0 + (i * 9), hpy0 - (i * 6));
-  /* the page may have scrolled mid-gesture — dispatch the release at
-   * the LIVE canvas-relative target, and record the actual point. */
+  /* Pending gesture must NOT mutate the committed doc. */
+  const midC = await probe();
+  const midCRev = (await geoOf()).revision;
+  chk("pending gesture — ghost drawn, committed doc untouched",
+    midC.ghost === true && midCRev === revBefore);
   /* Probe BEFORE release: during a handle drag the rendered nodes are
    * still the committed doc's nodes (ghost only moves handles), under
    * the move-time geom/viewport — the commit's refresh may resize the
    * canvas (note/disclosure reflow), changing fitScale, so a
-   * post-commit probe measures the WRONG similarity. */
+   * post-commit probe measures the WRONG similarity. This is the
+   * pre-release geometry/transformation the directive requires. */
   const prMid = await probe();
   const cvNow = [prMid.left, prMid.top];
   const relPt = [hpx0 + 54 + (cvNow[0] - cvx0),
@@ -520,48 +534,26 @@ async function main() {
   await sleep(900);
   after = await geoOf();
   const c2a = after.geometry.segments[0].c2;
-  /* The committed control point is the comp position of the RELEASE
-   * pointer (the press needn't sit exactly on the handle centre — the
-   * pick radius just decides what the drag grabs). The honest inverse
-   * fit is prMid (move-time mapping) ↔ the committed doc's nodes —
-   * identical pre/post for a handle drag. */
-  const resid = Math.max(...after.geometry.nodes.map((n) => {
-    const c = toCompPt(prMid, after.geometry.nodes,
+  /* ── independent expectation (§5B) ─────────────────────────────
+   * Derived WITHOUT the app's toComp: analytically-known fixture doc
+   * nodes + DOM-rendered positions → least-squares similarity → comp
+   * of the actual dispatched release point → faithful snapPoint
+   * replica with the fixture's own comp dims (project width/height)
+   * and tolComp = 8px / fitted scale. The app's canvas-status comp is
+   * logged for corroboration only — never the correctness oracle. */
+  const sFit = fitS(prMid, docBefore.nodes);
+  const tolComp = 8 / Math.max(1e-9, sFit);
+  const resid = Math.max(...docBefore.nodes.map((n) => {
+    const c = toCompPt(prMid, docBefore.nodes,
       [prMid.left + prMid.nodes[n.id].sx,
        prMid.top + prMid.nodes[n.id].sy]);
     return Math.hypot(c[0] - n.x, c[1] - n.y); }));
-  /* The committed control point is snapPoint applied to the comp the
-   * APP perceived at the last move — which it prints in the canvas
-   * status readout ("x <comp> · y <comp>"). Reading the app's own
-   * number removes every mapping assumption (viewport/geom may shift
-   * when the commit's refresh reflows the page). */
-  const stTxt = await evalJs(
-    `(document.querySelector('[data-testid="canvas-status"]')||{})` +
-    `.textContent || ""`);
-  const cm = stTxt.match(
-    /x\s+(-?\d+(?:\.\d+)?)\s*·\s*y\s+(-?\d+(?:\.\d+)?)/);
-  const appComp = cm ? [parseFloat(cm[1]), parseFloat(cm[2])] : null;
-  /* The live snap spec (comp dims + rules) from the editor's fiber. */
-  const snapSpec = await evalJs(`(() => {
-    const el = document.querySelector('[data-testid="spatial-editor"]');
-    if (!el) return null;
-    const fk = Object.keys(el).find(k => k.startsWith('__reactFiber'));
-    if (!fk) return null;
-    let f = el[fk], hops = 0;
-    while (f && !f.memoizedState && hops++ < 15) f = f.return;
-    let h = f && f.memoizedState, n = 0;
-    while (h && n++ < 40) {
-      const v = h.memoizedState;
-      if (v && typeof v === 'object' && 'increment' in v &&
-          'compW' in v && 'toNodes' in v) return v;
-      h = h.next;
-    }
-    return null; })()`);
-  const sFit = fitS(prMid, after.geometry.nodes);
-  const tolComp = 8 / Math.max(1e-9, sFit);
+  const relComp = toCompPt(prMid, docBefore.nodes, relPt);
+  const projRow = await api("GET", `/api/projects/${proj.id}`);
+  const compW = projRow.width || 1920, compH = projRow.height || 1080;
   /* Faithful copy of pathGeom.snapPoint — node > guide > grid. */
   const legalSnap = (c, nodes, spec, tol) => {
-    if (!spec || !spec.enabled) return c;
+    if (!spec.enabled) return c;
     if (spec.toNodes) {
       for (const n of nodes) {
         if (Math.hypot(n.x - c[0], n.y - c[1]) <= tol)
@@ -584,23 +576,82 @@ async function main() {
     }
     return c;
   };
-  const expC2 = appComp && snapSpec
-    ? legalSnap(appComp, after.geometry.nodes, snapSpec, tolComp)
+  const snapSpec = { enabled: true, increment: 10,
+    toNodes: true, toGuides: true, compW, compH };
+  /* Legal-candidate set: the committed point must equal snapPoint of
+   * the app's perceived comp — which my independent derivation
+   * approximates within ε (fit + render rounding, observed ~1.6).
+   * Every legal output of the snap rules applied to relComp —
+   * including ε-margined snap targets — is a candidate; the committed
+   * point must land within EPS of at least one. This keeps the
+   * expectation independent (derived from DOM+fixture geometry) while
+   * tolerating derivation error honestly on unsnapped axes. */
+  const EPS = 3.0;
+  const cands = [relComp];
+  for (const n of docBefore.nodes) {
+    if (Math.hypot(n.x - relComp[0], n.y - relComp[1]) <= tolComp + EPS)
+      cands.push([n.x, n.y]);
+  }
+  {
+    const gx = [0, compW / 2, compW];
+    const gy = [0, compH / 2, compH];
+    const bx = gx.find((g) => Math.abs(g - relComp[0]) <= tolComp + EPS);
+    const by = gy.find((g) => Math.abs(g - relComp[1]) <= tolComp + EPS);
+    if (bx !== undefined || by !== undefined)
+      cands.push([bx ?? relComp[0], by ?? relComp[1]]);
+  }
+  const gsx = Math.round(relComp[0] / 10) * 10;
+  const gsy = Math.round(relComp[1] / 10) * 10;
+  if (Math.abs(gsx - relComp[0]) <= tolComp + EPS &&
+      Math.abs(gsy - relComp[1]) <= tolComp + EPS)
+    cands.push([gsx, gsy]);
+  const primary = legalSnap(relComp, docBefore.nodes, snapSpec, tolComp);
+  /* App-readout corroboration — diagnostic only (§5B: never the sole
+   * correctness oracle). A large divergence would itself be evidence
+   * of a defective app mapping, so it is measured and reported. */
+  const stTxt = await evalJs(
+    `(document.querySelector('[data-testid="canvas-status"]')||{})` +
+    `.textContent || ""`);
+  const cm = stTxt.match(
+    /x\s+(-?\d+(?:\.\d+)?)\s*·\s*y\s+(-?\d+(?:\.\d+)?)/);
+  const appComp = cm ? [parseFloat(cm[1]), parseFloat(cm[2])] : null;
+  const appDelta = appComp
+    ? Math.hypot(appComp[0] - relComp[0], appComp[1] - relComp[1])
     : null;
-  const relComp = toCompPt(prMid, after.geometry.nodes, relPt);
   note(`c2 committed at ${c2a.x.toFixed(1)},${c2a.y.toFixed(1)} ` +
-    `(app-perceived comp ≈ ${appComp ? appComp.map(v => v.toFixed(1))
-      : "??"}; fit residual ${resid.toFixed(2)}; ` +
-    `legalSnap ⇒ ${expC2 ? expC2.map(v => v.toFixed(1)) : "??"}; ` +
-    `fit-inverse ⇒ ${relComp.map(v => v.toFixed(1))}; ` +
-    `tolComp ${tolComp.toFixed(1)})`);
-  chk("c2 commits at the (snapped) pointer comp position",
-    !!expC2 &&
-    Math.hypot(c2a.x - expC2[0], c2a.y - expC2[1]) <= 0.5);
+    `· independent: release client ${relPt.map(v => v.toFixed(1))} ` +
+    `→ comp ${relComp.map(v => v.toFixed(1))} ` +
+    `→ primary ${primary.map(v => v.toFixed(1))} ` +
+    `candidates ${cands.map(v => `(${v.map(u => u.toFixed(0))})`)
+      .join(" ")} ` +
+    `(fit residual ${resid.toFixed(2)}, tolComp ${tolComp.toFixed(1)}, ` +
+    `comp ${compW}×${compH}) · app-readout ` +
+    `${appComp ? appComp.map(v => v.toFixed(1)) +
+      " Δ" + appDelta.toFixed(1) : "??"}`);
+  chk("independent expectation: c2 within EPS of a legal snap " +
+    "of the derived release comp",
+    cands.some((c) =>
+      Math.hypot(c2a.x - c[0], c2a.y - c[1]) <= EPS));
+  chk("one governed commit — revision bumped exactly once",
+    after.revision === revBefore + 1);
+  /* preservation: anchors + unrelated geometry byte-identical (corner
+   * mode → no opposite-handle adjustment). */
+  const sameNodes = after.geometry.nodes.every((n) => {
+    const b = docBefore.nodes.find((x) => x.id === n.id);
+    return b && b.x === n.x && b.y === n.y; });
+  const s1b = after.geometry.segments[0], s2b = after.geometry.segments[1];
+  const sameHandles =
+    s1b.c1.x === docBefore.segments[0].c1.x &&
+    s1b.c1.y === docBefore.segments[0].c1.y &&
+    s2b.c1.x === docBefore.segments[1].c1.x &&
+    s2b.c1.y === docBefore.segments[1].c1.y &&
+    s2b.c2.x === docBefore.segments[1].c2.x &&
+    s2b.c2.y === docBefore.segments[1].c2.y;
+  chk("anchors + unrelated geometry unchanged", sameNodes && sameHandles);
   await shot("c-handle-drag");
   });
 
-  await runCheck("D — pointer capture: release OUTSIDE the canvas still commits", async () => {
+  if (want("D")) await runCheck("D — pointer capture: release OUTSIDE the canvas still commits", async () => {
   before = (await geoOf()).geometry.nodes.find((n) => n.id === "n3");
   pr = await probe(); server = await geoOf();
   const n3 = server.geometry.nodes.find((n) => n.id === "n3");
@@ -626,7 +677,7 @@ async function main() {
   await shot("d-outside-release");
   });
 
-  await runCheck("E — marquee selects multiple nodes; one drag moves both", async () => {
+  if (want("E")) await runCheck("E — marquee selects multiple nodes; one drag moves both", async () => {
   pr = await probe(); server = await geoOf();
   const r1 = server.geometry.nodes.find((n) => n.id === "n1");
   const r2 = server.geometry.nodes.find((n) => n.id === "n2");
@@ -669,7 +720,7 @@ async function main() {
   await shot("e-marquee");
   });
 
-  await runCheck("F — pan/zoom changes the view, never the committed doc", async () => {
+  if (want("F")) await runCheck("F — pan/zoom changes the view, never the committed doc", async () => {
   server = await geoOf();
   const beforeHash = JSON.stringify(server.geometry);
   pr = await probe();
@@ -736,7 +787,7 @@ async function main() {
   await shot("f-zoom");
   });
 
-  await runCheck("G — snapping: committed coord lands on the 10-unit grid", async () => {
+  if (want("G")) await runCheck("G — snapping: committed coord lands on the 10-unit grid", async () => {
   /* Snap is pointer-based: the pointer must reach a grid INTERSECTION
    * (both axes within tolerance). Press n3 at its rendered centre
    * (pointer comp == node comp), then drag to the client point of a
@@ -764,7 +815,7 @@ async function main() {
     Math.abs(g1.x - gt[0]) <= 3 && Math.abs(g1.y - gt[1]) <= 3);
   });
 
-  await runCheck("H — Escape cancels the gesture; nothing commits", async () => {
+  if (want("H")) await runCheck("H — Escape cancels the gesture; nothing commits", async () => {
   server = await geoOf();
   const e0 = server.geometry.nodes.find((n) => n.id === "n1");
   const r0 = server.revision;
@@ -785,14 +836,14 @@ async function main() {
   await shot("h-escape");
   });
 
-  await runCheck("I — pending vs committed separation (verified mid-gesture in B)", async () => {
+  if (want("I")) await runCheck("I — pending vs committed separation (verified mid-gesture in B)", async () => {
   if (!midG.midProbe || midG.midRev === undefined)
     throw new Error("no mid-gesture evidence — depends on B's probe");
   chk("ghost drawn + committed rev unchanged during B's in-flight drag",
     midG.midProbe.ghost === true && midG.midRev === rev0);
   });
 
-  await runCheck("J — governed bridge: stale revision refusal + bound delete refusal", async () => {
+  if (want("J")) await runCheck("J — governed bridge: stale revision refusal + bound delete refusal", async () => {
   /* Bump the PATH's revision behind the UI's back — a no-op geometry
    * update keeps the name/shape so geoOf still resolves, but the UI's
    * cached row now pins a stale expected_path_revision; the next UI
