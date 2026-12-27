@@ -90,6 +90,8 @@ const watchFixture = {
 function routedFetch(url: string) {
   if (url.startsWith("/api/providers/defaults")) return { defaults: {} };
   if (url === "/api/providers/testprov/capabilities") return CAPS;
+  if (url === "/api/providers/testprov/config")
+    return { ...DETAIL, cli: detailCli, settings: detailSettings };
   if (url === "/api/providers/testprov") return { ...DETAIL, cli: detailCli };
   if (url.startsWith("/api/providers/testprov/watch")) return watchFixture;
   if (url.startsWith("/api/providers")) return [SUMMARY];
