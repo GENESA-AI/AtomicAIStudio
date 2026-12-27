@@ -1,0 +1,23 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 64454
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:64454
+[2] fixture — project + tiny mp4 + clip + DISABLED camera + path
+   OK — fixture: project 2ba5219b-4271-493e-9d7c-140585575f11, clip + camera 'i3cam' (disabled) + path 'i3path'
+[3] navigate — Animation workspace → I3TL → clip → select camera
+   OK — camera selected in the panel's library select: OK
+   … focused execution: K only
+[4] K — path bind → enable → unbind through the embedded controls
+   OK — path select lists i3path: OK
+   OK — Bind path (disabled) clicked: OK
+   … pathState after bind: Bound to i3path · disabled · parametric · forward
+   OK — binding staged disabled — state discloses path + mode: OK
+   OK — spec embeds a disabled spatialbind/v1 doc: OK
+   OK — Enable path clicked: OK
+   OK — path.enable committed: OK
+   OK — UI discloses enabled binding: OK
+   OK — Unbind clicked: OK
+   OK — binding removed — spec.path null, path row kept: OK
+   … post-check state: err=null issue=null
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS K — path bind → enable → unbind through the embedded controls

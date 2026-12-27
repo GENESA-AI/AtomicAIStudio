@@ -170,6 +170,12 @@ SUPPORTED_COMMANDS = {
     # scope, own revision trail — same class as the preset library).
     "spatial.template.create", "spatial.template.update",
     "spatial.template.duplicate", "spatial.template.delete",
+    # AVEP-3-I3 — canonical virtual camera engine: project-entity
+    # camera definitions (own revision trail) + timeline-scoped shot
+    # activations (timeline state).
+    "camera.create", "camera.update", "camera.duplicate",
+    "camera.delete", "camera.ops",
+    "timeline.camera.assign", "timeline.camera.unassign",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
 }
@@ -209,6 +215,15 @@ SPATIAL_PATH_COMMANDS = {
 SPATIAL_TEMPLATE_COMMANDS = {
     "spatial.template.create", "spatial.template.update",
     "spatial.template.duplicate", "spatial.template.delete"}
+# AVEP-3-I3 — shot-level camera activation commands (timeline state:
+# pinned by expected_timeline, undoable, transactional).
+TIMELINE_CAMERA_COMMANDS = {
+    "timeline.camera.assign", "timeline.camera.unassign"}
+# Project-entity camera-definition commands (own revision trail — the
+# same class as the spatial path library).
+CAMERA_COMMANDS = {
+    "camera.create", "camera.update", "camera.duplicate",
+    "camera.delete", "camera.ops"}
 GENERATION_COMMANDS = {"generate.image.mock", "generate.image",
                        "generate.image.persistent", "generate.video",
                        "generate.text.cloud", "generate.image.cloud",
@@ -656,6 +671,13 @@ def _summary(command_type: str, payload: dict) -> str:
         if command_type == "timeline.spatial.update":
             return (f"Apply {len(payload.get('operations') or [])} "
                     "spatial binding edits")
+        # AVEP-3-I3 — camera shot activation
+        if command_type == "timeline.camera.assign":
+            return ("Assign camera to shot" if payload.get("shot_id")
+                    else "Assign timeline fallback camera")
+        if command_type == "timeline.camera.unassign":
+            return ("Remove shot camera" if payload.get("shot_id")
+                    else "Remove timeline fallback camera")
         return f"{command_type.split('.', 1)[1].capitalize()} timeline"
     parts = _entity_parts(command_type)
     if parts:
@@ -665,6 +687,15 @@ def _summary(command_type: str, payload: dict) -> str:
         if op == "revert":
             return f"Revert {etype} to revision {payload.get('to_revision')}"
         return f"{op.capitalize()} {etype}"
+    if command_type.startswith("camera."):
+        # AVEP-3-I3 — camera entity mutations
+        op = command_type.rsplit(".", 1)[1]
+        if op == "create":
+            return f"Create camera '{payload.get('name', '')}'"
+        if op == "ops":
+            return (f"Apply {len(payload.get('operations') or [])} "
+                    "camera edits")
+        return f"{op.capitalize()} camera"
     return command_type
 
 
@@ -2472,6 +2503,8 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
     if command_type.startswith("spatial.template."):
         _validate_spatial_template(session, project, command_type,
                                    payload)
+    if command_type.startswith("camera."):
+        _validate_camera(session, project, command_type, payload)
     return warnings
 
 
@@ -2586,6 +2619,78 @@ def _validate_spatial_template(session: Session, project: Project,
         try:
             st.validate_template(payload["template"])
         except st.AnimStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+
+
+def _validate_camera(session: Session, project: Project,
+                     command_type: str, payload: dict) -> None:
+    """AVEP-3-I3 — shape + existence + revision pin for the governed
+    camera library. Spec deep validation + op staging run inside
+    camera_store so preview surfaces the identical refusal."""
+    from app.domain import camera_store as cs
+    from app.domain import camera as C
+    allowed = {
+        "camera.create": {"name", "spec", "enabled"},
+        "camera.update": {"camera_id", "name", "spec", "enabled",
+                          "expected_camera_revision"},
+        "camera.duplicate": {"camera_id", "name"},
+        "camera.delete": {"camera_id", "expected_camera_revision"},
+        "camera.ops": {"camera_id", "expected_camera_revision",
+                       "operations"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    if command_type == "camera.create":
+        if not (payload.get("name") or "").strip():
+            raise CommandError(422, "camera name is required")
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        try:
+            C.validate_spec(payload.get("spec")
+                            if payload.get("spec") is not None
+                            else {"version": C.SCHEMA_VERSION})
+        except C.CameraError as exc:
+            raise CommandError(422, str(exc)) from exc
+        return
+    try:
+        row = cs._camera_row(session, project.id,
+                             str(payload.get("camera_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "camera not found in this project") from None
+    pin = payload.get("expected_camera_revision")
+    if pin is not None:
+        if not isinstance(pin, int) or isinstance(pin, bool):
+            raise CommandError(
+                422, "expected_camera_revision must be an integer")
+        if pin != row.revision:
+            raise CommandError(
+                422, "camera revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+    if command_type == "camera.update":
+        if payload.get("spec") is not None:
+            try:
+                C.validate_spec(payload["spec"])
+            except C.CameraError as exc:
+                raise CommandError(422, str(exc)) from exc
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        if (payload.get("name") is None and payload.get("spec") is None
+                and payload.get("enabled") is None):
+            raise CommandError(422, "nothing to update")
+    if command_type == "camera.ops":
+        # The identical staged planner commit runs — a preview shows
+        # the real refusal (and the staged effects).
+        try:
+            cs.plan_camera_ops(session, row,
+                               payload.get("operations"))
+        except cs.CameraStoreError as exc:
             raise CommandError(422, str(exc)) from exc
 
 
@@ -2897,6 +3002,12 @@ def _validate_timeline(session: Session, project: Project,
         if tl.status != "active":
             raise CommandError(422, "timeline is archived")
         _plan_spatial(session, project, command_type, payload)
+    elif command_type in TIMELINE_CAMERA_COMMANDS:
+        # AVEP-3-I3 — strict payload fields + the identical scope/
+        # camera resolution the commit path runs.
+        if tl.status != "active":
+            raise CommandError(422, "timeline is archived")
+        _plan_camera_assign(session, project, command_type, payload)
 
 
 def _get_timeline(session: Session, project: Project, payload: dict):
@@ -3032,6 +3143,63 @@ def _plan_spatial(session: Session, project: Project,
     except KeyError as exc:
         raise CommandError(
             404, str(exc).strip("'")) from None
+
+
+# AVEP-3-I3 — envelope fields the timeline.camera.* commands may carry.
+_CAMERA_ASSIGN_ENVELOPE = frozenset(
+    {"timeline_id", "expected_timeline", "shot_id", "camera_id"})
+
+
+def _plan_camera_assign(session: Session, project: Project,
+                        command_type: str, payload: dict) -> dict:
+    """Validate payload shape + resolve the assignment scope/camera —
+    read-only; the identical resolution commit performs."""
+    from app.domain import camera_store as cs
+    tl = _get_timeline(session, project, payload)
+    extra = set(payload) - _CAMERA_ASSIGN_ENVELOPE
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    shot_id = payload.get("shot_id")
+    if shot_id is not None:
+        shot_id = str(shot_id)
+        shot = session.get(Shot, shot_id)
+        if shot is None or shot.project_id != project.id:
+            raise CommandError(404, "shot not found in this project")
+    existing = cs._assignment_row(session, tl.id, shot_id)
+    resolved = {"shot_id": shot_id,
+                "existing_assignment": (
+                    cs.assignment_state(existing)
+                    if existing is not None else None)}
+    if command_type == "timeline.camera.assign":
+        try:
+            cam = cs._camera_row(session, project.id,
+                                 str(payload.get("camera_id") or ""))
+        except KeyError:
+            raise CommandError(
+                404, "camera not found in this project") from None
+        resolved.update(
+            camera=cs.camera_state(cam),
+            action=("replace" if existing is not None
+                    and existing.camera_id != cam.id else "assign"))
+        return {"tl": tl, "camera": cam, "shot_id": shot_id,
+                "resolved": resolved,
+                "effects": [{"op": "camera.assign",
+                             "shot_id": shot_id,
+                             "camera_id": cam.id,
+                             "replaced": existing is not None}]}
+    # timeline.camera.unassign
+    if existing is None:
+        raise CommandError(
+            422, ("no camera assigned to this shot" if shot_id
+                  else "no timeline fallback camera assigned"))
+    resolved["action"] = "unassign"
+    resolved["camera_id"] = existing.camera_id
+    return {"tl": tl, "shot_id": shot_id, "resolved": resolved,
+            "effects": [{"op": "camera.unassign",
+                         "shot_id": shot_id,
+                         "camera_id": existing.camera_id}]}
 
 
 # ---- M2 validation helpers (project isolation is the invariant) ----
@@ -4056,6 +4224,36 @@ def preview(session: Session, project: Project, *, command_type: str, payload: d
                  "change": "spatial binding edit"}]
         except CommandError:
             pass
+    if command_type in TIMELINE_CAMERA_COMMANDS:
+        # AVEP-3-I3 — the approval sees the resolved assignment scope +
+        # the camera document an assign would activate (including a
+        # declared replacement), computed by the identical resolution
+        # commit runs; nothing here mutates.
+        try:
+            plan = _plan_camera_assign(session, project, command_type,
+                                       payload)
+            out["resolved_camera_assignment"] = plan["resolved"]
+            if plan["resolved"].get("shot_id"):
+                out["affected"] = out["affected"] + [
+                    {"type": "shot", "id": plan["resolved"]["shot_id"],
+                     "change": "camera assignment"}]
+            else:
+                out["affected"] = out["affected"] + [
+                    {"type": "timeline",
+                     "id": payload.get("timeline_id"),
+                     "change": "camera fallback"}]
+        except CommandError:
+            pass
+    if command_type.startswith("camera."):
+        # AVEP-3-I3 — the approval pins the resolved camera document
+        # (revision + spec) so a commit on a stale library view
+        # refuses; camera.ops previews the staged op effects.
+        try:
+            _row = _resolve_camera_row(session, project, payload)
+            out["resolved_camera"] = _camera_resolved_state(
+                session, _row, command_type, payload)
+        except CommandError:
+            pass
     if command_type.startswith("keyframe.") \
             and command_type != "keyframe.create":
         # A3 — the approval pins keyframe state (revision + gen-relevant
@@ -4510,8 +4708,19 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     # so they start empty — same as timeline.duplicate.
     from app.db.models import Timeline, TimelineClip, TimelineCrossfade, TimelineTrack
     from app.domain import anim_store as _anim_store
+    from app.domain import camera_store as _cs
     from app.domain import spatial_store as _ss
     from app.domain import timeline as _tld
+
+    # AVEP-3-I1/I3 — spatial paths copy FIRST so clip bindings (created
+    # inside the loop) can be remapped after and camera specs (copied
+    # next) remap their embedded path refs; cameras copy before the
+    # timeline loop so shot assignments inside the loop map to fresh
+    # camera identities.
+    _path_idmap = _ss.copy_project_paths(session, project.id, clone.id)
+    _cam_idmap = _cs.copy_project_cameras(
+        session, project.id, clone.id, _path_idmap)
+    session.flush()
 
     for tl in session.execute(
         select(Timeline).where(Timeline.project_id == project.id)
@@ -4576,6 +4785,10 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
                     in_clip_id=tl_clip_map[x.in_clip_id],
                     tl_start=x.tl_start, tl_frames=x.tl_frames,
                     curve=x.curve))
+        # AVEP-3-I3 — shot camera activations copy with the timeline,
+        # remapped to the cloned shots + cameras.
+        _cs.copy_timeline_assignments(
+            session, ntl, tl.id, shot_map, _cam_idmap)
         session.flush()
         _tld.write_timeline_revision(
             session, ntl, command_id=command.id,
@@ -4587,11 +4800,10 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     anim_presets.copy_project_presets(session, project.id, clone.id)
     session.flush()
 
-    # AVEP-3-I1 — project-scoped spatial paths duplicate to fresh
-    # independent identities; clip bindings duplicate with the
-    # timeline clips above and remap to the copied paths.
+    # AVEP-3-I1 — clip bindings duplicated with the timeline clips
+    # above remap to the copied paths (paths/cameras copied before the
+    # timeline loop).
     from app.domain import spatial_store as _ss
-    _path_idmap = _ss.copy_project_paths(session, project.id, clone.id)
     _ss.remap_binding_paths(session, clone.id, _path_idmap)
     session.flush()
 
@@ -4707,6 +4919,88 @@ def _commit_spatial_template(session: Session, project: Project,
     except KeyError:
         raise CommandError(
             404, "spatial template not found in this project") from None
+
+
+def _resolve_camera_row(session: Session, project: Project,
+                        payload: dict):
+    from app.domain import camera_store as cs
+    try:
+        return cs._camera_row(session, project.id,
+                              str(payload.get("camera_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "camera not found in this project") from None
+
+
+def _camera_resolved_state(session: Session, row, command_type: str,
+                           payload: dict) -> dict:
+    """Preview surface for camera.* commands — the current camera
+    document plus, for camera.ops, the staged effects the identical
+    planner computes."""
+    from app.domain import camera_store as cs
+    out = cs.camera_state(row)
+    if command_type == "camera.ops":
+        try:
+            plan = cs.plan_camera_ops(session, row,
+                                      payload.get("operations"))
+            out["operations"] = plan["effects"]
+        except cs.CameraStoreError:
+            pass  # _validate_camera already ran the same planner
+    return out
+
+
+def _commit_camera(session: Session, project: Project,
+                   command: CreativeCommand, command_type: str,
+                   payload: dict, audit: dict) -> None:
+    """AVEP-3-I3 — governed camera library mutations inside the same
+    command transaction; failure rolls everything back."""
+    from app.domain import camera_store as cs
+    try:
+        if command_type == "camera.create":
+            row = cs.create_camera(
+                session, project.id, str(payload.get("name") or ""),
+                spec=payload.get("spec"),
+                enabled=payload.get("enabled", True),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["after"]["camera"] = cs.camera_state(row)
+            return
+        row = _resolve_camera_row(session, project, payload)
+        pin = payload.get("expected_camera_revision")
+        if pin is not None and pin != row.revision:
+            raise CommandError(
+                422, "camera revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+        audit["before"]["camera"] = cs.camera_state(row)
+        if command_type == "camera.update":
+            out = cs.camera_state(cs.update_camera(
+                session, row, name=payload.get("name"),
+                spec=payload.get("spec"), enabled=payload.get("enabled"),
+                command_id=command.id,
+                summary=_summary(command_type, payload)))
+            audit["after"]["camera"] = out
+        elif command_type == "camera.duplicate":
+            out = cs.camera_state(cs.duplicate_camera(
+                session, row, name=payload.get("name")))
+            audit["after"]["camera"] = out
+        elif command_type == "camera.delete":
+            cs.delete_camera(session, row)
+            audit["after"]["camera"] = {"deleted": row.id}
+        else:  # camera.ops
+            effects = cs.commit_camera_ops(
+                session, row, payload.get("operations"),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["after"]["camera"] = cs.camera_state(row)
+            audit["after"]["camera_ops"] = [
+                {k: e[k] for k in (
+                    "op", "param", "path_id", "action", "enabled",
+                    "key_id", "resolved_frame", "displaced_key_id")
+                 if k in e}
+                for e in effects]
+    except cs.CameraStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
 
 
 def _inspect_reference_image(session: Session, asset_id: str, storage) -> None:
@@ -5879,6 +6173,47 @@ def _commit_timeline(session: Session, project: Project, command: CreativeComman
                     "key_id", "resolved_frame", "displaced_key_id")
                  if k in e}
                 for e in effects]
+        elif command_type in TIMELINE_CAMERA_COMMANDS:
+            # AVEP-3-I3 — one staged plan, one transactional write,
+            # ONE coherent timeline revision per command (assignments
+            # are timeline-scoped state riding the undo stack).
+            from app.domain import camera_store as _cs
+            try:
+                _plan = _plan_camera_assign(
+                    session, project, command_type, payload)
+                if command_type == "timeline.camera.assign":
+                    arow, replaced = _cs.assign_camera(
+                        session, t, shot_id=_plan["shot_id"],
+                        camera=_plan["camera"])
+                    tld._touch(
+                        session, t, command_id=command.id,
+                        summary=_summary(command_type, payload))
+                    effects = [{"op": "camera.assign",
+                                "shot_id": _plan["shot_id"],
+                                "camera_id": arow.camera_id,
+                                "assignment_id": arow.id,
+                                "replaced": replaced}]
+                else:
+                    _removed_cam = _plan["resolved"]["camera_id"]
+                    _cs.unassign_camera(
+                        session, t, shot_id=_plan["shot_id"])
+                    tld._touch(
+                        session, t, command_id=command.id,
+                        summary=_summary(command_type, payload))
+                    effects = [{"op": "camera.unassign",
+                                "shot_id": _plan["shot_id"],
+                                "camera_id": _removed_cam}]
+            except _cs.CameraStoreError as exc:
+                raise CommandError(422, str(exc)) from exc
+            except KeyError as exc:
+                raise CommandError(
+                    404, str(exc).strip("'")) from None
+            audit["after"]["camera_assign_ops"] = [
+                {k: e[k] for k in (
+                    "op", "shot_id", "camera_id", "assignment_id",
+                    "replaced")
+                 if k in e}
+                for e in effects]
         audit["after"]["timeline_id"] = t.id
     except tld.TimelineError as exc:
         raise CommandError(422, str(exc)) from exc
@@ -6171,6 +6506,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
             SpatialBinding.project_id == project.id))
         session.execute(delete(SpatialPath).where(
             SpatialPath.project_id == project.id))
+        # AVEP-3-I3 — same discipline for camera assignments + cameras
+        # (the assignments' RESTRICT camera FK).
+        from app.domain import camera_store as _cs
+        _cs.delete_project_cameras(session, project.id)
         # Hard delete: FK cascades remove child rows; blobs are immutable
         # and may still be referenced by duplicates/links — only
         # unreferenced files are unlinked.
@@ -6378,6 +6717,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("spatial.template."):
         _commit_spatial_template(session, project, command,
                                  command_type, payload, audit)
+
+    elif command_type.startswith("camera."):
+        _commit_camera(session, project, command, command_type,
+                       payload, audit)
 
     elif command_type == "asset.proxy.delete":
         # P-3 — governed deletion of derived proxies: lifecycle rows +
@@ -6981,6 +7324,14 @@ def _export_edl(session: Session, tl) -> dict:
     for c in tld.list_clips(session, tl.id):
         row = _ss._binding_row(session, c.id)
         if row is not None and row.enabled:
+            return tld.edl_json_v2(session, tl)
+    # AVEP-3-I3 — ade-edl/1 does not express camera state either; a
+    # committed ENABLED camera resolution routes to v2 where the
+    # export refusal applies. Disabled/absent is neutral → v1.
+    from app.domain import camera_store as _cs
+    for c in tld.list_clips(session, tl.id):
+        cam = (_cs.clip_camera(session, tl, c).get("camera")) or {}
+        if cam.get("enabled"):
             return tld.edl_json_v2(session, tl)
     try:
         return tld.edl_json(session, tl)

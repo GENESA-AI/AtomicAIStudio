@@ -687,7 +687,7 @@ def test_backup_roundtrip_carries_animation(client, tmp_path):
     pkg = _export_pkg(client, pid, tmp_path)
     with zipfile.ZipFile(pkg) as zf:
         manifest = json.loads(zf.read("manifest.json"))
-    assert manifest["format_version"] == 11  # I4/I1/I2 — anim_presets + spatial + templates
+    assert manifest["format_version"] == 12  # I4/I1/I2/I3 — anim_presets + spatial + templates + cameras
     anim_rows = manifest["entities"]["anim_channels"]
     assert len(anim_rows) == 3
     assert {r["param"] for r in anim_rows} == {

@@ -1464,6 +1464,60 @@ class SpatialTemplate(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Camera(Base):
+    """AVEP-3-I3 — canonical virtual camera (``cameraspec/v1``).
+
+    One row = one versioned camera definition: the six channel-keyed
+    scalar parameters (framing-center offset cx/cy, zoom, roll, pivot
+    anchor) plus an optional embedded motion-path binding
+    (``spatialbind/v1`` field shape), stored canonically in
+    ``spec_json``. Project-scoped, independently revisioned (own
+    counter + ``entity_revisions`` trail) — cameras are project
+    entities, NOT timeline elements; shot activation lives on
+    ``camera_assignments`` which rides the timeline snapshot. Row-level
+    ``enabled`` is the master switch: a disabled camera resolves as
+    neutral wherever it is referenced. Deletion is RESTRICTed while an
+    assignment references the camera."""
+
+    __tablename__ = "cameras"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    contract: Mapped[str] = mapped_column(String(30), default="cameraspec/v1")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    spec_json: Mapped[str] = mapped_column(Text, default="{}")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CameraAssignment(Base):
+    """AVEP-3-I3 — shot-level camera activation for one timeline.
+
+    One row maps one ``shots.id`` (or the timeline-wide fallback, NULL
+    ``shot_id``) to one camera on one timeline. Timeline-scoped state:
+    assignments ride the timeline snapshot/undo stack and die with the
+    timeline (CASCADE). ``camera_id`` is RESTRICT so an assigned camera
+    cannot be deleted out from under a shot; ``shot_id`` CASCADEs —
+    deleting the shot removes the now-dormant mapping. Shot-scope rows
+    are unique per (timeline, shot); the single timeline-default row
+    (``shot_id`` NULL) is enforced by the store because SQL NULL never
+    participates in uniqueness."""
+
+    __tablename__ = "camera_assignments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    timeline_id: Mapped[str] = mapped_column(ForeignKey("timelines.id", ondelete="CASCADE"), index=True)
+    shot_id: Mapped[str | None] = mapped_column(ForeignKey("shots.id", ondelete="CASCADE"), nullable=True, index=True)
+    camera_id: Mapped[str] = mapped_column(ForeignKey("cameras.id", ondelete="RESTRICT"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("timeline_id", "shot_id",
+                                       name="uq_camera_assignment"),)
+
+
 class DiscoveryRoot(Base):
     """U-3 — a user-approved directory the model scanner may enumerate.
 

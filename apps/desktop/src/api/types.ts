@@ -322,6 +322,19 @@ export interface CommandProposal {
   resolved_anim?: { operations: AnimEffect[]; clips: string[] } | null;
   /** AVEP-3-I1 — staged spatial binding effects the approval shows. */
   resolved_spatial?: { operations: SpatialEffect[] } | null;
+  /** AVEP-3-I3 — camera.* commands: the resolved camera document
+   * (revision + spec; camera.ops adds staged `operations`) pinned via
+   * expected_camera_revision at commit. */
+  resolved_camera?: (CameraRow & { operations?: CameraEffect[] }) | null;
+  /** AVEP-3-I3 — timeline.camera.* only: the resolved assignment
+   * scope + camera document + declared replace/assign action. */
+  resolved_camera_assignment?: {
+    shot_id: string | null;
+    existing_assignment: CameraAssignmentRow | null;
+    camera?: CameraRow | null;
+    camera_id?: string;
+    action?: "assign" | "replace" | "unassign";
+  } | null;
   /** A4 — clip.* commands: the motion clip's generation-relevant
    * state the approval pins as expected_clip at commit. */
   resolved_clip?: Record<string, unknown> | null;
@@ -1683,6 +1696,10 @@ export interface TimelineClip {
    * ({version, binding|null}); an enabled committed binding is honest
    * refusal state for preview/export. */
   spatial?: ClipSpatialState | null;
+  /** AVEP-3-I3 — resolved persisted camera state
+   * ({version, camera|null, assignment|null, source}); an enabled
+   * committed camera is honest refusal state for preview/export. */
+  camera?: ClipCameraState | null;
   shot_id: string | null;
   scene_id: string | null;
   created_at: string;
@@ -1801,6 +1818,90 @@ export interface ClipSpatialState {
   binding: SpatialBindingRow | null;
 }
 
+/** AVEP-3-I3 — the camera's embedded motion-path binding: a
+ * spatialbind/v1-shaped sub-document (no row identity; ownership is
+ * the camera spec). Validated by the unchanged spatial contract. */
+export interface CameraPathBinding {
+  version: number;
+  path_id: string | null;
+  enabled: boolean;
+  /** "parametric" | "distance" */
+  mode: string;
+  /** "forward" | "reverse" */
+  direction: string;
+  /** "none" | "tangent" */
+  orientation: string;
+  orientation_offset_deg: number;
+  time_domain: string;
+  origin_tl_frames: number;
+  static_progress: number | null;
+  keys: AnimKeyframe[];
+}
+
+/** AVEP-3-I3 — cameraspec/v1 channel state for one camera parameter
+ * (cx, cy, zoom, rotation_deg, anchor_x, anchor_y). */
+export interface CameraChannelState {
+  static_value: number | null;
+  keys: AnimKeyframe[];
+  enabled: boolean;
+}
+
+/** AVEP-3-I3 — cameraspec/v1 spec document (the authoritative
+ * contract is backend/app/domain/camera.py; cameraEval.ts is the
+ * TypeScript mirror). */
+export interface CameraSpec {
+  version: number;
+  channels: Record<string, CameraChannelState>;
+  path: CameraPathBinding | null;
+}
+
+/** AVEP-3-I3 — one camera library row (GET /cameras). */
+export interface CameraRow {
+  id: string;
+  name: string;
+  contract: string;   // "cameraspec/v1"
+  enabled: boolean;
+  spec: CameraSpec;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** AVEP-3-I3 — one shot-level camera activation row
+ * (timeline-scoped; shot_id null = the timeline-wide fallback). */
+export interface CameraAssignmentRow {
+  id: string;
+  timeline_id: string;
+  shot_id: string | null;
+  camera_id: string;
+}
+
+/** AVEP-3-I3 — resolved persisted camera state on a clip
+ * (shot-scoped assignment else timeline fallback else none). */
+export interface ClipCameraState {
+  version: number;
+  camera: { id: string; name: string; enabled: boolean;
+            spec: CameraSpec } | null;
+  assignment: CameraAssignmentRow | null;
+  source: "shot" | "timeline" | null;
+}
+
+/** AVEP-3-I3 — active-camera resolution for one timeline frame
+ * (GET .../active-camera?frame=N). */
+export interface ActiveCameraResolution {
+  clip_id: string | null;
+  shot_id: string | null;
+  camera_id: string | null;
+  assignment_id?: string | null;
+  source: "shot" | "timeline" | null;
+  enabled?: boolean;
+  channel_frame: number;
+  camera?: { id: string; name: string; enabled: boolean;
+             spec: CameraSpec } | null;
+  evaluated?: { params: Record<string, number>;
+                path: Record<string, unknown> | null } | null;
+}
+
 /** I3 — one staged animation operation's preview effect (resolved_anim
  * .operations[]; also the batch operation element shape). */
 export interface AnimEffect {
@@ -1852,6 +1953,27 @@ export interface SpatialEffect {
   clip_id: string;
   path_id?: string;
   binding_id?: string;
+  action?: string;
+  enabled?: boolean;
+  key_id?: string | null;
+  resolved_frame?: number;
+  resolved_frame_domain?: string;
+  displaced_key_id?: string | null;
+  provisional_key?: boolean;
+  destructive?: boolean;
+  removed_keyframes?: number;
+  affected_keys?: number;
+  before?: unknown;
+  after?: unknown;
+  note?: string;
+}
+
+/** AVEP-3-I3 — one staged camera operation's preview effect
+ * (resolved_camera.operations[]). */
+export interface CameraEffect {
+  op: string;
+  param?: string;
+  path_id?: string;
   action?: string;
   enabled?: boolean;
   key_id?: string | null;
@@ -1946,6 +2068,9 @@ export interface TimelineDetail extends Timeline {
   clips: TimelineClip[];
   tracks: TimelineTrack[];
   crossfades: TimelineCrossfade[];
+  /** AVEP-3-I3 — persisted shot-level camera activations for this
+   * timeline (shot_id null = timeline fallback). */
+  camera_assignments: CameraAssignmentRow[];
   total_duration_s: number;
   undo_label: string | null;
   redo_label: string | null;

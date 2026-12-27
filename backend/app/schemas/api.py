@@ -169,6 +169,10 @@ CommandType = Literal[
     # AVEP-3-I2 — durable spatial-template library.
     "spatial.template.create", "spatial.template.update",
     "spatial.template.duplicate", "spatial.template.delete",
+    # AVEP-3-I3 — canonical virtual camera engine.
+    "camera.create", "camera.update", "camera.duplicate",
+    "camera.delete", "camera.ops",
+    "timeline.camera.assign", "timeline.camera.unassign",
 ]
 
 
@@ -228,6 +232,12 @@ class CommandProposalOut(BaseModel):
     # operation effects {operations: [...]} computed by the identical
     # planner commit runs.
     resolved_spatial: dict[str, Any] | None = None
+    # AVEP-3-I3 — camera.* commands pin the resolved camera document
+    # (revision + spec) via expected_camera_revision; camera.ops adds
+    # the staged operation effects. timeline.camera.* surfaces the
+    # resolved assignment scope + camera document.
+    resolved_camera: dict[str, Any] | None = None
+    resolved_camera_assignment: dict[str, Any] | None = None
     # A1 — shotlist.scaffold/sync only: the full deterministic diff
     # (adds/updates/archive-only removals/manual-edit conflicts) the
     # approval surfaces; destructive entries apply only via explicit
@@ -1291,6 +1301,11 @@ class TimelineClipOut(BaseModel):
     # rows): {version, binding|null}; an enabled committed binding is
     # honest refusal state for preview/export.
     spatial: dict | None = None
+    # AVEP-3-I3 — resolved persisted camera state (camera_assignments
+    # rows): {version, camera|null, assignment|null, source}; an
+    # enabled committed camera is honest refusal state for
+    # preview/export.
+    camera: dict | None = None
     shot_id: str | None
     scene_id: str | None
     created_at: datetime
@@ -1343,6 +1358,9 @@ class TimelineDetailOut(TimelineOut):
     clips: list[TimelineClipOut]
     tracks: list[TimelineTrackOut] = []
     crossfades: list[TimelineCrossfadeOut] = []
+    # AVEP-3-I3 — persisted camera activations for this timeline:
+    # [{id, timeline_id, shot_id|null, camera_id}].
+    camera_assignments: list[dict] = []
     total_duration_s: float
     undo_label: str | None = None
     redo_label: str | None = None

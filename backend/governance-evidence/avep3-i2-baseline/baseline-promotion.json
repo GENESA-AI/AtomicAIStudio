@@ -1,0 +1,119 @@
+{
+  "artifact": "avep3-i2-baseline-promotion",
+  "schema": "avep1-i6-baseline-promotion/v1",
+  "created_utc": "2026-12-27T20:36:08Z",
+  "authority": "promotion authority: binding AVEP-3-I2-QMA-OD owner decisions (definitive I2 acceptance with material evidence reservations and explicit owner exceptions) and merged-main verification at run 52150574743/1; record publication: bounded documentation-synchronization work package inside the AVEP-3-I3 implementation directive — 'publish exactly one create-only record memorializing accepted I2 authority'; record publication is not promotion authorization; the effective promotion occurred before this repository publication and this record is documentary synchronization of an already effective promotion, not a new promotion occurrence; no merge or closure action implied",
+  "promotion": {
+    "substantive_checkpoint": {
+      "commit": "4a3baffaea931096834f8e1cc8caf3250ebae38c",
+      "tree": "6b85e5a3d6911469879d452ea7a07bd83eab1f70",
+      "parents": [
+        "274d2dc8a5f08e65c43ec4b8b6414f5d3e930958",
+        "76f37fe8f40da3aa338321a3c1c388a0e8370241"
+      ],
+      "merged_utc": "2026-12-27T18:12:54Z",
+      "note": "exact-head merge of PR #290 onto the I1 checkpoint 274d2dc via gh pr merge --match-head-commit — merge-commit authority preserved verbatim; tree/parents/merge time measured from the retained git object"
+    },
+    "implementation": {
+      "pr": 290,
+      "candidate": "76f37fe8f40da3aa338321a3c1c388a0e8370241",
+      "base": "274d2dc8a5f08e65c43ec4b8b6414f5d3e930958",
+      "tested_merge": "578bcc3799ba83febdaf540f53d4b0ea70a2f1ac",
+      "tested_merge_tree": "6b85e5a3d6911469879d452ea7a07bd83eab1f70 (tree-identical to the merged commit)",
+      "scope": "AVEP-3-I2 professional motion path editor — visual editing of spatialpath/v1 geometry and spatialbind/v1 bindings on the canonical I1 engine (SpatialCanvas/SpatialEditor/pathGeom/pathTemplates/spatialAssist + governed mounts); durable spatialtemplate/v1 user templates under governed commands (spatial.template.create/update/duplicate/delete), migration 0035_i2_spatial_templates, backup v11",
+      "candidate_ci": "52145647130/1 — PR-head run, all checks green (the I2 editor-shapes + templates suites, +15 canonical members)"
+    },
+    "merged_main_ci": {
+      "run": 52150574743,
+      "attempt": 1,
+      "event": "push",
+      "branch": "main",
+      "conclusion": "success",
+      "tested_sha": "4a3baffaea931096834f8e1cc8caf3250ebae38c",
+      "executed_checks": 13,
+      "passed_checks": 13,
+      "note": "13/13 executed and successful — changes, frontend, tauri-check, package, governance-accept, backend 3.12 (three shards + union) and backend 3.14 (three shards + union) all executed"
+    },
+    "backend_collection": {
+      "canonical_count_per_interpreter": 5807,
+      "python_3_12": 5807,
+      "python_3_14": 5807,
+      "reported_outcome_per_interpreter": "5,804 passed, 3 approved environment-conditional skips, zero failures",
+      "partition": [1934, 1904, 1969],
+      "partition_recipe": "partition-sha256-be64modn/v1",
+      "canonical_set_sha256": "458ed5f22e1938e0f646817f3aa251e9040277e2170ae12a9588bf11f9fe6ba3",
+      "canonical_order_sha256": "0e069bffd6f07e275217071a608758f852e59f3c445612996d731b969235ced0",
+      "plan_sha256": "41a9e9c3910d7af902e83ec5e0f16a886fc4e58fdf6a16bb06ddddfcf88d889d",
+      "recipes": ["nodeid-set-lf-utf8/v1", "nodeid-order-lf-utf8/v1"],
+      "digest_provenance": "full digests measured from the retained union-verification artifacts of merged-main run 52150574743/1 (identical values on both interpreters and on the candidate run 52145647130/1) — no abbreviation; +15 canonical members vs I1 (5,792 → 5,807; backend/tests/test_avep3_i2_editor_shapes.py 7 nodes + backend/tests/test_avep3_i2_templates.py 8 nodes)",
+      "violations": []
+    },
+    "frontend_baseline": {
+      "previous": { "tests": 1078, "files": 70 },
+      "promoted": { "tests": 1209, "files": 76 },
+      "delta": "+131 tests / +6 files vs I1 — the I2 canvas/editor/geometry/templates/grammar coverage plus QM-round defect regressions; count reported by the merged-main frontend job of run 52150574743/1"
+    },
+    "installer_artifact": {
+      "artifact": "atomic-dream-engine-nsis",
+      "artifact_id": 17994097523,
+      "archive_bytes": 77048795,
+      "executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+      "note": "archive size measured from the retained artifact listing; inner executable size and upload digest remain unestablished — unavailable values are NOT invented; installer unexecuted"
+    },
+    "previous": {
+      "checkpoint": "274d2dc8a5f08e65c43ec4b8b6414f5d3e930958",
+      "collection": 5792,
+      "canonical_digests": "abbreviated prefixes retained in the I1 record — 80be2627…/0142898f…/36a876fc…",
+      "decision": "AVEP-3-I1 baseline promotion under binding owner directive (record published under the AVEP-3-I2 directive)",
+      "merged_main_ci": "52077691331/1",
+      "promotion_record": "backend/governance-evidence/avep3-i1-baseline/baseline-promotion.json"
+    },
+    "delta_vs_previous": "backend +15 canonical members (5,792 → 5,807 per interpreter); frontend +131 tests (1,078 → 1,209) and +6 files (70 → 76); shard membership repartitioned under the same recipe to 1,934/1,904/1,969",
+    "schema_state": {
+      "migration_head": "0035_i2_spatial_templates",
+      "backup_format": 11
+    }
+  },
+  "milestone_disposition": "AVEP-3-I2 professional motion path editor merged exact-head at 4a3baff via PR #290 — merged-main CI 52150574743/1 (push), 13/13 executed and successful; I2 definitively CLOSED with reservations and owner exceptions under its binding qualification decisions; WebView2 interaction qualification executed through scripts/cdp-i2-acceptance.cjs with retained run evidence under docs/i2-evidence/; this record memorializes the already effective promotion and does not restate qualification detail beyond the accepted authority",
+  "registered_limitations": {
+    "I2-reservations": "the I2 reservation dispositions accepted under its binding decisions — happy-dom DOM-simulation evidence disclosed as such (WebView2 acceptance subsequently executed through cdp-i2-acceptance.cjs); software-only workload measurements (I1-L03 retained); spatial preview/render/export deferred to AVEP-3-I5 — enabled bindings refuse honestly in preview/export; node modes and pre-durability localStorage captures are presentation metadata, never authoritative state",
+    "avep3-i2-evidence-reservations": "installer inner-executable size/digest unestablished; installer unexecuted — unavailable values are explicitly NOT invented"
+  },
+  "findings": {
+    "AVEP-3-I1-F01": "OPEN — HIGH; directive transmission and custody discontinuity; prospective authority-blocking consequences reconciled — preserved under binding decision I",
+    "AVEP-3-I1-F02": "OPEN — MEDIUM, nonblocking; unsubstantiated retention acknowledgments; historical custody-inspection/git-fetch discrepancy preserved — binding decision I",
+    "AVEP-3-I1-F03": "OPEN — MEDIUM; individual gate reporting nonconformance; acceptance consequences reconciled through restored mapping and owner exceptions — binding decision I",
+    "AVEP-3-I1-F04": "OPEN — provisional MEDIUM; readiness prerequisites incompletely demonstrated; corrected sequence accepted with documentary reservation — binding decision I",
+    "AVEP-3-I1-QM-F01": "OPEN — MEDIUM, nonblocking; incomplete reconciliation evidence reporting — registered under binding decision J",
+    "AVEP-3-I1-QM-F02": "OPEN — HIGH; conditional merge, promotion and closeout prerequisites incompletely demonstrated; unconditional-acceptance blocking consequences reconciled by explicit owner exception — binding decision J",
+    "AVEP-CI-F01": "CLOSED-QUALIFIED — preserved",
+    "AVEP-I2-F01": "CLOSED-QUALIFIED — preserved",
+    "IA-R08": "project duplication obligation CLOSED-QUALIFIED; remaining obligations preserved",
+    "AVEP-I3-F01": "OPEN — preserved",
+    "AVEP-I4-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F01": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-I6-F03": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I1-F01": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I1-QM-F01": "CLOSED-QUALIFIED — preserved",
+    "AVEP-2-I2-QM-F01": "CLOSED-RECONCILED — preserved",
+    "AVEP-2-I2-QM-F02": "OPEN — provisional MEDIUM, nonblocking — preserved",
+    "AVEP-2-I2-QM-F03": "CLOSED-RECONCILED — preserved"
+  },
+  "unchanged_inventories": {
+    "protected": 2190,
+    "protected_files": 23,
+    "mandatory_regression_inventory": 394,
+    "approved_policy_skip_semantics": "unchanged — existing approved conditional local-skip dispositions preserved verbatim; the 3 reported approved environment-conditional skips/interpreter are the SAME pre-existing approved dispositions, not new exceptions"
+  },
+  "unchanged_digests": {
+    "membership": "5aeb48be8d6078d023d5f4c0020e1519b846997869a50342b44254a83a19198a",
+    "policy": "d3b7d962e2e57be3fcbb534754a7463342e19a6de54fa8b05ceb6e91b357509b"
+  },
+  "migration_and_backup_authority": "migration head 0035_i2_spatial_templates and backup format v11 effective at the I2 checkpoint — additive spatial_templates entity table + backup v10→v11 carry; a v10-format reader refuses a v11 package at the manifest gate while a v11 reader still accepts <= v10; verified against the retained git object and the accepted migration authority",
+  "nonconformance_preservation": "all preserved nonconformance identities carried verbatim from prior records; no new nonconformance registered under this record — the I2 QM corrective rounds (R1–R4) fixed defects rather than registering findings; no formal finding closure performed or implied",
+  "no_manifest_or_policy_modification": true,
+  "no_backdating": true,
+  "publication_authority": "AVEP-3-I3 (binding owner directive — exclusive create-only publication)",
+  "i2_status": "AVEP-3-I2 (professional motion path editor) — merged at 4a3baff, promoted on merged-main evidence, definitively CLOSED with reservations; this checkpoint is the accepted AVEP-3-I3 implementation base"
+}

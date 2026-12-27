@@ -34,6 +34,14 @@ import {
 import {
   bindPayload, commitSpatial, previewSpatial, updatePayload,
 } from "../anim/spatialBridge";
+import {
+  CAMERA_TRIGGER, parseCameraIntent, planCamera,
+} from "./cameraAssist";
+import {
+  assignCameraPayload, cameraOpsPayload, commitCamera,
+  createCameraPayload, previewCamera,
+} from "../anim/cameraBridge";
+import { listCameras } from "../../../api/client";
 
 /** AVEP-1-I5 — persistent contextual creative assistant.
  *
@@ -86,6 +94,12 @@ export function AssistantPanel() {
    * between the step's Preview and its explicit Apply. */
   const [spatialStepProposal, setSpatialStepProposal] =
     useState<CommandProposal | null>(null);
+  /** AVEP-3-I3 — the current camera-plan step's preview + the project
+   * camera library the planner resolves named targets against. */
+  const [cameraStepProposal, setCameraStepProposal] =
+    useState<CommandProposal | null>(null);
+  const [cameraLib, setCameraLib] = useState<
+    { id: string; name: string }[]>([]);
 
   const pid = project?.id;
   const seq = useRef(0);
@@ -111,6 +125,18 @@ export function AssistantPanel() {
     fetchPresets(pid, { limit: 100 })
       .then((l) => { if (live) setPresetLib(l.items); })
       .catch(() => { if (live) setPresetLib([]); });
+    return () => { live = false; };
+  }, [pid, open]);
+
+  /* AVEP-3-I3 — the camera library resolves named targets
+   * ('on camera NAME') and disclose replace targets for
+   * assignment planning. */
+  useEffect(() => {
+    if (!pid || !open) { setCameraLib([]); return; }
+    let live = true;
+    listCameras(pid)
+      .then((l) => { if (live) setCameraLib(l); })
+      .catch(() => { if (live) setCameraLib([]); });
     return () => { live = false; };
   }, [pid, open]);
 
@@ -206,7 +232,7 @@ export function AssistantPanel() {
     const discarded = discardAssistantStaged();
     setParsed(null);
     patchSession({ recipeId: id, graphRequest: null, presetRequest: null,
-      spatialRequest: null,
+      spatialRequest: null, cameraRequest: null,
       note: discarded, ...(discarded ? { stagedOpsJson: null } : {}) });
   };
 
@@ -313,6 +339,108 @@ export function AssistantPanel() {
         : "plan cancelled — nothing was committed" });
   };
 
+  /** AVEP-3-I3 — ordered camera plan execution: create → ops → assign
+   * commit as separate governed commands, strictly in order, each
+   * with its own preview → Apply. The camera id resolves after the
+   * create step commits (listCameras by name). */
+  const cameraStepPayload = () => {
+    const r = session.cameraRequest;
+    if (!r || !clip || !detail) return null;
+    if (clip.id !== r.clipId) return null;
+    const command = r.stepCommands[r.stepIndex];
+    const camId = r.createdCameraId ?? r.targetCameraId;
+    if (command === "camera.create") {
+      return { command: command as const,
+        payload: createCameraPayload({ name: r.newCameraName! }) };
+    }
+    if (command === "camera.ops") {
+      if (!camId) return null;
+      return { command: command as const,
+        payload: cameraOpsPayload({ cameraId: camId,
+          ops: r.ops as Parameters<typeof cameraOpsPayload>[0]["ops"] }) };
+    }
+    if (command === "timeline.camera.assign") {
+      if (!camId) return null;
+      return { command: command as const,
+        payload: assignCameraPayload({ detail,
+          shotId: r.assign === "shot" ? r.shotId : null,
+          cameraId: camId }) };
+    }
+    return null;
+  };
+
+  const previewCameraStep = () => {
+    const r = session.cameraRequest;
+    const step = cameraStepPayload();
+    if (!project || !r || !step) return;
+    setError(null); setBusy(true); setCameraStepProposal(null);
+    void previewCamera(project.id, step.command, step.payload)
+      .then(setCameraStepProposal)
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const applyCameraStep = () => {
+    const r = session.cameraRequest;
+    const step = cameraStepPayload();
+    if (!project || !r || !step || !cameraStepProposal) return;
+    void run(() => commitCamera(project.id, step.command, step.payload)
+      .then(async () => {
+        setCameraStepProposal(null);
+        let created = r.createdCameraId;
+        if (step.command === "camera.create") {
+          /* CommitResult carries no created-entity id — resolve the
+           * new camera from the library listing by its name. */
+          try {
+            const rows = await listCameras(project.id);
+            const mine = rows.filter(
+              (c) => c.name === r.newCameraName).pop();
+            if (mine) {
+              created = mine.id;
+              setCameraLib(rows);
+            }
+          } catch { /* unresolved id surfaces on the next step */ }
+        }
+        patchSession({
+          cameraRequest: { ...r,
+            stepIndex: r.stepIndex + 1, createdCameraId: created },
+          note: r.stepIndex + 1 >= r.stepLabels.length
+            ? "camera plan complete — the camera commits DISABLED " +
+              "(inert); enable it in the Camera panel when the " +
+              "framing is right"
+            : `step ${r.stepIndex + 1} committed — ` +
+              `${r.stepLabels[r.stepIndex + 1]} next` });
+      })).then((ok) => {
+        if (!ok && r.stepIndex > 0) {
+          patchSession({ note:
+            `step ${r.stepIndex + 1} failed — ${r.stepIndex} earlier ` +
+            "step(s) already committed; the plan is PARTIAL" +
+            (r.createdCameraId
+              ? ` — camera '${r.createdCameraId}' remains in the ` +
+                "library"
+              : "") +
+            "; undo per step from the workspace header or cancel " +
+            "the plan" });
+        }
+      });
+  };
+
+  const cancelCameraPlan = () => {
+    const r = session.cameraRequest;
+    if (!r) return;
+    setCameraStepProposal(null);
+    patchSession({ cameraRequest: null,
+      note: r.stepIndex > 0
+        ? `camera plan cancelled — ${r.stepIndex} of ` +
+          `${r.stepLabels.length} steps were already committed ` +
+          "(no automatic rollback)" +
+          (r.createdCameraId
+            ? `; camera '${r.createdCameraId}' remains in the library`
+            : "")
+        : "camera plan cancelled — nothing was committed" });
+  };
+
   /** AVEP-2-I4 — stage a pinned preset apply from a recommendation or
    * a resolved prompt: same previewOpsList bridge, same session
    * fingerprint, same explicit-approval requirement. */
@@ -330,7 +458,7 @@ export function AssistantPanel() {
         label: res.explain[0] ?? `preset ${preset.name}`,
         ops: res.ops as Record<string, unknown>[],
         presetId: preset.id, count: res.ops.length },
-      graphRequest: null,
+      graphRequest: null, cameraRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -393,6 +521,81 @@ export function AssistantPanel() {
   const interpret = () => {
     const text = session.prompt.trim();
     if (!text) return;
+    /* AVEP-3-I3 — prompts addressing the virtual camera route to the
+     * bounded camera grammar: framing/motion/value/duration/easing/
+     * target/assignment → an ORDERED governed plan (create → ops →
+     * assign). Ambiguity and unsupported wording become issues,
+     * never mutations. Camera vocabulary is specific ('camera',
+     * 'close-up', 'push in', 'establishing', 'roll', 'tilt') so this
+     * never steals spatial/graph requests. */
+    /* AVEP-3-I3 — presets and cameras share motion vocabulary
+     * ('push-in', 'pull-back', 'cinematic'). The preset library is the
+     * more specific resolver — it matches prompt text against ACTUAL
+     * named rows — so it claims those prompts UNLESS the user says
+     * 'camera' explicitly, which is the camera grammar's disambiguator.
+     * Runs before the camera branch for exactly that reason. */
+    if (PRESET_TRIGGER.test(text) && clip && detail &&
+        (presetLib.length > 0 || /\bpresets?\b/i.test(text)) &&
+        !/\bcameras?\b/i.test(text)) {
+      const pp = parsePresetIntent(text, presetLib,
+        { fps: fps || 24, extent, clipLocal });
+      if (!pp.preset) {
+        setParsed({ recipe: null, overrides: {},
+          understood: pp.understood, issues: pp.issues });
+        return;
+      }
+      stagePresetRequest(pp.preset, pp.overrides);
+      return;
+    }
+    if (CAMERA_TRIGGER.test(text) && clip && detail) {
+      const ci = parseCameraIntent(text, fps || 24);
+      const assigns = detail.camera_assignments ?? [];
+      const shotAssign = clip.shot_id
+        ? assigns.find((a) => a.shot_id === clip.shot_id) ?? null
+        : null;
+      const fallbackAssign =
+        assigns.find((a) => a.shot_id === null) ?? null;
+      const cPlan = planCamera(ci, {
+        compW: project?.width || 1920,
+        compH: project?.height || 1080,
+        clipLocal: Math.max(0, clipLocal),
+        extentFrames: Math.max(1, extent),
+        existingCameras: cameraLib,
+        hasShot: !!clip.shot_id,
+        shotCameraId: shotAssign?.camera_id ?? null,
+        fallbackCameraId: fallbackAssign?.camera_id ?? null,
+        /* 'assign …' without a named target reuses the camera that
+         * already resolves for this clip (its shot or fallback
+         * assignment), else the first library row — the plan label
+         * discloses exactly which. */
+        selectedCameraId: clip.camera?.camera?.id
+          ?? cameraLib[0]?.id ?? null });
+      setParsed({ recipe: null, overrides: {},
+        understood: ci.understood,
+        issues: [...ci.issues, ...cPlan.issues] });
+      if (cPlan.ok) {
+        const discarded = discardAssistantStaged();
+        setCameraStepProposal(null);
+        patchSession({
+          graphRequest: null, presetRequest: null,
+          spatialRequest: null,
+          cameraRequest: {
+            label: cPlan.steps.map((s) => s.label).join(" → "),
+            ops: cPlan.ops.map((o) => ({ ...o })),
+            assign: cPlan.assign,
+            stepLabels: cPlan.steps.map((s) => s.label),
+            stepCommands: cPlan.steps.map((s) => s.command),
+            stepIndex: 0,
+            createdCameraId: null,
+            targetCameraId: cPlan.targetCameraId,
+            newCameraName: cPlan.newCameraName,
+            clipId: clip.id,
+            shotId: clip.shot_id ?? null },
+          note: discarded ?? cPlan.explain[0] ?? null,
+          ...(discarded ? { stagedOpsJson: null } : {}) });
+      }
+      return;
+    }
     /* AVEP-3-I2 — prompts addressing spatial motion route to the
      * bounded spatial grammar: shape/direction/duration/easing/mode/
      * orientation/reverse → an ORDERED governed plan. Ambiguity and
@@ -414,7 +617,7 @@ export function AssistantPanel() {
         const discarded = discardAssistantStaged();
         setSpatialStepProposal(null);
         patchSession({
-          graphRequest: null, presetRequest: null,
+          graphRequest: null, presetRequest: null, cameraRequest: null,
           spatialRequest: {
             label: spPlan.steps.map((s) => s.label).join(" → "),
             geometry: spPlan.geometry as unknown as
@@ -451,7 +654,7 @@ export function AssistantPanel() {
         if (!res.action) return;
         const discarded = discardAssistantStaged();
         const first = all[0];
-        patchSession({ presetRequest: null,
+        patchSession({ presetRequest: null, cameraRequest: null,
           graphRequest: {
             label: res.action.label,
             ops: res.action.ops as Record<string, unknown>[],
@@ -482,7 +685,7 @@ export function AssistantPanel() {
         understood: gp.understood, issues });
       if (!act) return;
       const discarded = discardAssistantStaged();
-      patchSession({ presetRequest: null,
+      patchSession({ presetRequest: null, cameraRequest: null,
         graphRequest: {
           label: act.label,
           ops: act.ops as Record<string, unknown>[],
@@ -491,22 +694,6 @@ export function AssistantPanel() {
           count: act.ops.length },
         note: discarded,
         ...(discarded ? { stagedOpsJson: null } : {}) });
-      return;
-    }
-    /* AVEP-2-I4 — prompts addressing the preset library route to the
-     * bounded preset grammar. Resolved requests pin the ops at
-     * interpret time against the ACTUAL selected clips; ambiguity or
-     * out-of-range parameters become issues, never mutations. */
-    if (PRESET_TRIGGER.test(text) && clip && detail &&
-        (presetLib.length > 0 || /\bpresets?\b/i.test(text))) {
-      const pp = parsePresetIntent(text, presetLib,
-        { fps: fps || 24, extent, clipLocal });
-      if (!pp.preset) {
-        setParsed({ recipe: null, overrides: {},
-          understood: pp.understood, issues: pp.issues });
-        return;
-      }
-      stagePresetRequest(pp.preset, pp.overrides);
       return;
     }
     const p = parseIntent(text, fps || 24);
@@ -526,7 +713,7 @@ export function AssistantPanel() {
     patchSession({
       recipeId: recipe,
       overrides: overrides as Record<string, unknown>,
-      graphRequest: null, presetRequest: null,
+      graphRequest: null, presetRequest: null, cameraRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -943,6 +1130,115 @@ export function AssistantPanel() {
                     plan complete — the binding is disabled (inert);
                     enable it in the Spatial panel when the motion is
                     right
+                  </p>
+                )}
+              </div>
+            )}
+            {/* AVEP-3-I3 — ordered camera plan: create → ops → assign
+                commit as separate governed commands, strictly in
+                order, each with its own preview → Apply. */}
+            {session.cameraRequest && (
+              <div className="mt-2 rounded border border-line/60 bg-panel/50 p-2"
+                data-testid="assistant-camera-plan">
+                <p className="text-muted">
+                  {session.cameraRequest.label}
+                </p>
+                <ol className="mt-1 space-y-0.5 text-muted">
+                  {session.cameraRequest.stepLabels.map((l, i) => (
+                    <li key={i}
+                      data-testid={`assistant-camera-step-${i}`}
+                      className={i === session.cameraRequest!.stepIndex
+                        ? "text-fg" : i < session.cameraRequest!.stepIndex
+                          ? "text-faint line-through" : "text-faint"}>
+                      {i + 1}. {l}
+                      {i < session.cameraRequest!.stepIndex
+                        ? " — committed" : ""}
+                    </li>
+                  ))}
+                </ol>
+                {session.cameraRequest.stepIndex <
+                  session.cameraRequest.stepLabels.length ? (
+                  <>
+                    {clip && session.cameraRequest.clipId &&
+                      clip.id !== session.cameraRequest.clipId ? (
+                      <p className="mt-1 text-amber-300"
+                        data-testid="assistant-camera-stale">
+                        this plan was staged for clip{" "}
+                        {session.cameraRequest.clipId} — the selected
+                        clip changed; it is never retargeted silently.
+                        Reselect that clip to continue, or cancel.
+                      </p>
+                    ) : (
+                    <>
+                    {cameraStepProposal && (
+                      <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
+                        data-testid="assistant-camera-step-preview">
+                        <p className="text-amber-200">
+                          {cameraStepProposal.summary}
+                        </p>
+                        {(cameraStepProposal.warnings ?? [])
+                          .map((w, i) => (
+                            <p key={i} className="mt-0.5 text-amber-300">
+                              {w}</p>
+                          ))}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex gap-1">
+                      {cameraStepProposal ? (
+                        <button disabled={busy}
+                          onClick={applyCameraStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-camera-step-apply">
+                          Apply step {session.cameraRequest.stepIndex + 1}
+                        </button>
+                      ) : (
+                        <button disabled={busy}
+                          onClick={previewCameraStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-camera-step-preview-btn">
+                          Preview step {
+                            session.cameraRequest.stepIndex + 1} — {
+                            session.cameraRequest.stepLabels[
+                              session.cameraRequest.stepIndex]}
+                        </button>
+                      )}
+                      {cameraStepProposal && (
+                        <button disabled={busy}
+                          onClick={() => setCameraStepProposal(null)}
+                          className="rounded border border-line px-2.5 py-1 text-muted">
+                          Back
+                        </button>
+                      )}
+                    </div>
+                    </>
+                    )}
+                    <div className="mt-1 flex items-center gap-2">
+                      <button disabled={busy}
+                        onClick={cancelCameraPlan}
+                        className="rounded border border-line px-2 py-0.5
+                          text-faint hover:text-red-300
+                          disabled:opacity-40"
+                        data-testid="assistant-camera-cancel">
+                        Cancel plan
+                      </button>
+                      {session.cameraRequest.stepIndex > 0 && (
+                        <span className="text-faint"
+                          data-testid="assistant-camera-partial">
+                          partial —{" "}
+                          {session.cameraRequest.stepIndex} of{" "}
+                          {session.cameraRequest.stepLabels.length}{" "}
+                          steps committed
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-1 text-teal"
+                    data-testid="assistant-camera-done">
+                    plan complete — the camera is disabled (inert);
+                    enable it in the Camera panel when the framing is
+                    right — an enabled camera refuses preview/export
+                    until AVEP-3-I5
                   </p>
                 )}
               </div>

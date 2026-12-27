@@ -1,0 +1,5 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 53317
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:53317
+[2] fixture — project + tiny mp4 + clip + DISABLED camera + path
+FAIL: spawnSync C:\Projects\atomic-ai-studio\AtomicAIStudio-avep3i3\backend\vendor\ffmpeg\bin\ffmpeg.exe ENOENT

@@ -15,6 +15,7 @@ const previewCommand = vi.fn();
 vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
   listSpatialPaths: () => Promise.resolve([]),
+  listCameras: () => Promise.resolve([]),
 }));
 vi.mock("../../../api/commands", () => ({
   commitCommand: (...a: unknown[]) => commitCommand(...a),

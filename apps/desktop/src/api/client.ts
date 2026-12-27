@@ -67,6 +67,29 @@ export async function listSpatialTemplates(
   return apiFetch(`/api/projects/${projectId}/spatial-templates`);
 }
 
+/** AVEP-3-I3 — the project's camera library (cameraspec/v1 rows).
+ * Mutations go through the governed camera.* commands. */
+export async function listCameras(
+  projectId: string,
+): Promise<import("./types").CameraRow[]> {
+  return apiFetch(`/api/projects/${projectId}/cameras`);
+}
+
+export async function getCamera(
+  projectId: string, cameraId: string,
+): Promise<import("./types").CameraRow> {
+  return apiFetch(`/api/projects/${projectId}/cameras/${cameraId}`);
+}
+
+/** Deterministic active-camera resolution for one timeline frame. */
+export async function activeCamera(
+  projectId: string, timelineId: string, frame: number,
+): Promise<import("./types").ActiveCameraResolution> {
+  return apiFetch(
+    `/api/projects/${projectId}/timelines/${timelineId}` +
+    `/active-camera?frame=${frame}`);
+}
+
 /** B-3c — backend-authoritative LoRA resolution preview. Read-only:
  * nothing is queued, written, staged, or executed; the result is
  * advisory and a real generation re-validates against current state. */

@@ -292,7 +292,21 @@ def timeline_snapshot(session: Session, tl: Timeline) -> dict[str, Any]:
                         "tl_start": x.tl_start, "tl_frames": x.tl_frames,
                         "curve": x.curve}
                        for x in list_crossfades(session, tl.id)],
+        # AVEP-3-I3 — shot camera activations are timeline-scoped
+        # state; they ride the snapshot exactly like crossfades.
+        "camera_assignments": _cam_assignments_snapshot(session, tl.id),
     }
+
+
+def _cam_assignments_snapshot(session: Session, timeline_id: str) -> list:
+    from app.domain import camera_store
+    return camera_store.assignments_snapshot(session, timeline_id)
+
+
+def _clip_camera_state(session: Session, tl: Timeline,
+                       clip: TimelineClip) -> dict:
+    from app.domain import camera_store
+    return camera_store.clip_camera(session, tl, clip)
 
 
 def write_timeline_revision(session: Session, tl: Timeline, *,
@@ -997,6 +1011,10 @@ def duplicate_timeline(session: Session, tl: Timeline, *,
             in_clip_id=clip_map[x.in_clip_id],
             tl_start=x.tl_start, tl_frames=x.tl_frames,
             curve=x.curve))
+    # AVEP-3-I3 — camera assignments copy with the timeline (same
+    # project → same camera/shot rows shared).
+    from app.domain import camera_store
+    camera_store.copy_timeline_assignments(session, dup, tl.id)
     session.flush()
     write_timeline_revision(session, dup, command_id=command_id,
                             summary="Duplicated timeline")
@@ -1171,6 +1189,12 @@ def _restore_snapshot(session: Session, tl: Timeline,
                 in_clip_id=sx["in_clip_id"], tl_start=sx["tl_start"],
                 tl_frames=sx["tl_frames"], curve=sx["curve"]))
     session.flush()
+    # AVEP-3-I3 — restore the camera-assignment set to the snapshot
+    # exactly (same stable-identity reconciliation; pre-I3 snapshots
+    # carry no key → the set clears).
+    from app.domain import camera_store
+    camera_store.restore_assignments(
+        session, tl, snap.get("camera_assignments"))
 
 
 def revert_timeline(session: Session, tl: Timeline, to_revision: int, *,
@@ -2156,6 +2180,10 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
                 # — spatial rendering is AVEP-3-I5 scope.
                 "spatial": spatial_store.clip_spatial_state(
                     session, c.id),
+                # AVEP-3-I3 — resolved persisted camera state (null
+                # camera when unassigned). Export refuses committed
+                # ENABLED cameras — camera rendering is I5 scope.
+                "camera": _clip_camera_state(session, tl, c),
                 "source": {
                     "fps_num": c.src_fps_num, "fps_den": c.src_fps_den,
                     "frames": c.src_frames,

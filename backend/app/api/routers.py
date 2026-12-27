@@ -3553,13 +3553,20 @@ def get_timeline(timeline_id: str,
     # AVEP-3-I1 — persisted spatial binding rides alongside
     # ({version, binding|null}) so every workspace surface sees the
     # committed state.
-    from app.domain import anim_store, spatial_store
+    from app.domain import anim_store, camera_store, spatial_store
     d["clips"] = [{**{c.name: getattr(cl, c.name)
                       for c in cl.__table__.columns},
                    "animation": anim_store.clip_anim_state(db, cl.id),
                    "spatial": spatial_store.clip_spatial_state(
-                       db, cl.id)}
+                       db, cl.id),
+                   # AVEP-3-I3 — resolved persisted camera state
+                   # (camera null when unassigned).
+                   "camera": camera_store.clip_camera(db, tl, cl)}
                   for cl in clips]
+    # AVEP-3-I3 — shot camera activations for this timeline.
+    d["camera_assignments"] = [
+        camera_store.assignment_state(r)
+        for r in camera_store.list_assignments(db, tl.id)]
     # N1-A — tracks describe the lanes clips are placed on
     d["tracks"] = tld.list_tracks(db, tl.id)
     # N2-D — crossfade records with read-time feasibility
@@ -3702,6 +3709,67 @@ def get_spatial_template(template_id: str,
     except KeyError:
         raise HTTPException(404, "spatial template not found in this "
                                 "project") from None
+
+
+# ---------- cameras (AVEP-3-I3) ----------
+
+@api_router.get("/api/projects/{project_id}/cameras")
+def list_cameras(project: Project = Depends(get_project),
+                 db: Session = Depends(get_db)):
+    """The project's camera library (cameraspec/v1 rows, bounded
+    deterministic order)."""
+    from app.domain import camera_store
+    return camera_store.list_cameras(db, project.id)
+
+
+@api_router.get("/api/projects/{project_id}/cameras/{camera_id}")
+def get_camera(camera_id: str,
+               project: Project = Depends(get_project),
+               db: Session = Depends(get_db)):
+    from app.domain import camera_store
+    try:
+        return camera_store.camera_state(
+            camera_store._camera_row(db, project.id, camera_id))
+    except KeyError:
+        raise HTTPException(404, "camera not found in this "
+                                "project") from None
+
+
+@api_router.get("/api/projects/{project_id}/timelines/{timeline_id}/active-camera")
+def active_camera(timeline_id: str,
+                  project: Project = Depends(get_project),
+                  db: Session = Depends(get_db),
+                  frame: int = Query(0, ge=0)):
+    """Deterministic active-camera resolution for one timeline frame:
+    the topmost video clip's shot assignment (else the timeline
+    fallback), evaluated at the shot-local frame."""
+    from app.domain import camera_store
+    from app.domain import timeline as tld
+    try:
+        tl = tld.get_timeline(db, project.id, timeline_id)
+    except KeyError:
+        raise HTTPException(404, "timeline not found in this "
+                                "project") from None
+    res = camera_store.timeline_camera_at(db, tl, frame)
+    if res.get("camera_id"):
+        try:
+            cam = camera_store._camera_row(db, project.id,
+                                           res["camera_id"])
+            st = camera_store.camera_state(cam)
+            res["camera"] = {"id": cam.id, "name": cam.name,
+                             "enabled": bool(cam.enabled),
+                             "spec": st["spec"]}
+            if cam.enabled:
+                spec = st["spec"]
+                path_doc = camera_store._path_doc_for(
+                    db, project.id,
+                    (spec.get("path") or {}).get("path_id"))
+                from app.domain import camera as C
+                res["evaluated"] = C.eval_camera(
+                    spec, res["channel_frame"], path_doc=path_doc)
+        except KeyError:
+            res["camera"] = None
+    return res
 
 
 # ---------- bibles ----------
