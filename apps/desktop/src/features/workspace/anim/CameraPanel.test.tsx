@@ -28,6 +28,7 @@ const commitCamera = vi.fn(
     return Promise.resolve({});
   });
 const previewCamera = vi.fn(() => Promise.resolve({}));
+const listCamerasCalls = vi.fn();
 vi.mock("./cameraBridge", async (importActual) => {
   const real = await importActual<typeof import("./cameraBridge")>();
   return {
@@ -43,8 +44,9 @@ vi.mock("../../../api/client", async (importActual) => {
   const real = await importActual<typeof import("../../../api/client")>();
   return {
     ...real,
-    listCameras: () => Promise.resolve([{ ...row,
-      spec: JSON.parse(JSON.stringify(row.spec)) }]),
+    listCameras: () => { listCamerasCalls();
+      return Promise.resolve([{ ...row,
+        spec: JSON.parse(JSON.stringify(row.spec)) }]); },
     listSpatialPaths: () => Promise.resolve([]),
   };
 });
@@ -234,6 +236,36 @@ describe("CameraPanel — governed flow", () => {
     const p = commitCamera.mock.calls[0][2];
     expect(p.operations).toEqual([
       { op: "key.set", param: "zoom", frame: 12, value: 2.5 }]);
+    cleanup();
+  });
+
+  it("a governed refusal re-syncs the library so a retry commits — " +
+     "regression for run() not refreshing after a 422 (WebView2-H)",
+  async () => {
+    const before = listCamerasCalls.mock.calls.length;
+    commitCamera.mockRejectedValueOnce(new Error(
+      "422: camera revision conflict: expected 3, current 4"));
+    render(createElement(CameraPanel, {
+      clip: CLIP, detail: DETAIL, clipLocal: 12,
+      busy: false, onChanged: vi.fn() }));
+    await selectCam();
+    fireEvent.change(screen.getByLabelText("camera zoom"),
+      { target: { value: "2.5" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Set" })[2]);
+    /* refused commit → error surfaces AND the library refetches so
+     * the next commit pins the server's CURRENT revision. */
+    await waitFor(() =>
+      expect(listCamerasCalls.mock.calls.length)
+        .toBeGreaterThanOrEqual(before + 2));
+    expect(screen.getByText(/revision conflict/i)).toBeTruthy();
+    /* the very next governed action commits — no stale pin pinned
+     * from the refused view */
+    fireEvent.change(screen.getByLabelText("camera zoom"),
+      { target: { value: "3.0" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Set" })[2]);
+    await waitFor(() => expect(commitCamera).toHaveBeenCalledTimes(2));
+    expect(commitCamera.mock.calls[1][2].operations)
+      .toEqual([{ op: "cam.static", param: "zoom", value: 3.0 }]);
     cleanup();
   });
 });

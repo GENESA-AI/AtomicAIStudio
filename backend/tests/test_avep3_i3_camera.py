@@ -597,6 +597,32 @@ def test_ops_plan_commit(client):
     assert zc is None or zc["keys"] == [] and zc["static_value"] is None
 
 
+def test_ops_path_bind_commits_disabled(client):
+    """path.bind embeds a DISABLED binding — activation is a separate
+    governed path.enable op (spatialbind/v1 convention; the UI labels
+    the control 'Bind path (disabled)'). Regression for the WebView2-K
+    defect where bind committed enabled."""
+    pid = make_project(client)["id"]
+    _mkcam(client, pid, "B")
+    cam = _cam_id(client, pid, "B")
+    from tests.test_avep3_i1_spatial import _mkpath, _path_id
+    _mkpath(client, pid, "p", geo=_path_geo())
+    path = _path_id(client, pid, "p")
+    _commit(client, pid, "camera.ops",
+            {"camera_id": cam,
+             "operations": [{"op": "path.bind", "path_id": path}]})
+    pb = _camera(client, pid, cam)["spec"]["path"]
+    assert pb["path_id"] == path and pb["enabled"] is False
+    _commit(client, pid, "camera.ops",
+            {"camera_id": cam,
+             "operations": [{"op": "path.enable", "enabled": True}]})
+    assert _camera(client, pid, cam)["spec"]["path"]["enabled"] is True
+    _commit(client, pid, "camera.ops",
+            {"camera_id": cam,
+             "operations": [{"op": "path.unbind"}]})
+    assert _camera(client, pid, cam)["spec"]["path"] is None
+
+
 # ── H: persistence, undo, duplication, deletion, backup ─────────────
 
 def test_timeline_undo_restores_assignments(client):

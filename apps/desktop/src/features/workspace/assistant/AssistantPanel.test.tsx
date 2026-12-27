@@ -13,9 +13,11 @@ const apiFetch = vi.fn();
 const commitCommand = vi.fn();
 const previewCommand = vi.fn();
 
+const listCamerasMock = vi.fn(() => Promise.resolve([]));
+
 vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
-  listCameras: () => Promise.resolve([]),
+  listCameras: () => listCamerasMock(),
 }));
 vi.mock("../../../api/commands", () => ({
   commitCommand: (...a: unknown[]) => commitCommand(...a),
@@ -527,6 +529,23 @@ describe("AssistantPanel — preset assist", () => {
         duration: 32, preset_revision: 1,
         expected_timeline: { id: "t1", revision: 3 } })));
     expect(pendingEdit()?.workspace).toBe("assistant");
+  });
+
+  it("explicit 'camera' wording beats preset vocabulary — routes to " +
+     "the camera grammar (regression for preset-steals-camera)",
+  async () => {
+    listCamerasMock.mockResolvedValue(
+      [{ id: "cam-a", name: "Hero" }] as never);
+    mount();
+    await screen.findByTestId("assistant-presets");
+    fireEvent.change(screen.getByLabelText("Assistant prompt"),
+      { target: { value: "push in on the camera" } });
+    fireEvent.click(screen.getByRole("button", { name: "Interpret" }));
+    await waitFor(() => {
+      const req = sessions().t1?.cameraRequest;
+      expect(req?.stepCommands).toContain("camera.create");
+    });
+    expect(sessions().t1?.presetRequest ?? null).toBeNull();
   });
 
   it("a preset prompt parses overrides and pins the governed op", async () => {
