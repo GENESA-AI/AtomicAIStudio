@@ -122,6 +122,10 @@ export interface AssistantSession {
     stepIndex: number;
     /** path id produced by the create step. */
     createdPathId: string | null;
+    /** I2-QM (R03) — the clip the recipe was planned for. A later clip
+     * switch never retargets the plan: the panel discloses staleness
+     * and refuses to preview/commit until the clip is reselected. */
+    clipId: string;
   } | null;
   note: string | null;
 }

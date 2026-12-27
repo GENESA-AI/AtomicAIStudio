@@ -6,12 +6,15 @@
  * geometry into a unit-box recipe that can be re-placed/scaled.
  * Instantiation always produces a NEW path with independent identity
  * (governed spatial.path.create) — never implicit replacement of
- * existing bindings or animation. User captures persist per-project
- * in localStorage as editor convenience state (disclosed — the
- * created path is the authoritative entity).
+ * existing bindings or animation. User captures are durable governed
+ * entities: spatialtemplate/v1 rows mutated through the
+ * spatial.template.* commands (backup + project-duplication safe).
+ * Built-ins remain frontend generators, never rows.
  */
 
-import type { SpatialPathGeometry } from "../../../../api/types";
+import type {
+  SpatialPathGeometry, SpatialTemplateDoc, SpatialTemplateRow,
+} from "../../../../api/types";
 import { finalize } from "./pathGeom";
 import { parsePathGeometry, type Pt, type SpatialPathDoc } from "../spatialEval";
 
@@ -175,19 +178,14 @@ export function builtinGeometry(
 
 /* ── user template capture / reuse ───────────────────────────────── */
 
-export interface UserTemplate {
-  version: typeof TEMPLATE_CONTRACT;
-  name: string;
-  created_from: string;      // source path id (provenance only)
-  closed: boolean;
-  /** unit-box normalized nodes (min corner → 0,0; longest side → 1). */
-  nodes: { x: number; y: number }[];
-  segments: { kind: "linear" | "cubic"; c1?: Pt; c2?: Pt }[];
-}
+/** The recipe document persisted inside a durable template row.
+ * Re-exported so call sites stay on the domain type. */
+export type TemplateDoc = SpatialTemplateDoc;
+export type TemplateRow = SpatialTemplateRow;
 
 export const normalizeTemplate = (
   doc: SpatialPathDoc, name: string, fromPathId: string,
-): UserTemplate => {
+): TemplateDoc => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const pts: Pt[] = [];
   const eat = (p: Pt) => {
@@ -203,7 +201,7 @@ export const normalizeTemplate = (
   let cursor = 0;
   const nodePts = doc.nodes.map(() => norm(pts[cursor++]));
   return {
-    version: TEMPLATE_CONTRACT, name, created_from: fromPathId,
+    version: 1, name, created_from: fromPathId,
     closed: doc.closed, nodes: nodePts.map((p) => ({ x: p[0], y: p[1] })),
     segments: doc.segments.map((s) => ({
       kind: s.kind,
@@ -216,7 +214,7 @@ export const normalizeTemplate = (
 /** Instantiate a captured template into a target box; optional
  * direction flips horizontally (left) or vertically (top). */
 export function instantiateTemplate(
-  t: UserTemplate, box: { x: number; y: number; w: number; h: number },
+  t: TemplateDoc, box: { x: number; y: number; w: number; h: number },
   flip: { x?: boolean; y?: boolean } = {},
 ): SpatialPathGeometry {
   const map = (n: { x: number; y: number }): Pt => [
@@ -240,41 +238,71 @@ export function instantiateTemplate(
   return { version: 1, closed: t.closed, nodes, segments };
 }
 
-/* ── per-project user template store (editor convenience — NOT
- * authoritative backend state; the instantiated path is) ────────── */
+/* ── durable user template store ───────────────────────────────────
+ * User captures are governed backend entities (spatialtemplate/v1
+ * rows) — created/updated/deleted through the spatial.template.*
+ * command path and read back via GET /spatial-templates. Templates
+ * ride the backup package, survive project duplication and keep
+ * independent row identities; nothing user-authored lives in
+ * localStorage anymore.
+ *
+ * LEGACY: pre-R01 builds kept captures under a per-project
+ * localStorage key. Those entries are never silently migrated or
+ * dropped — `loadLegacyTemplates` surfaces them so the editor can
+ * offer an explicit "save to library" / "discard" choice per item. */
 
-const key = (projectId: string) => `avep3i2.spatial.templates.${projectId}`;
+export interface LegacyTemplate {
+  version: string;
+  name: string;
+  created_from: string;
+  closed: boolean;
+  nodes: { x: number; y: number }[];
+  segments: { kind: "linear" | "cubic"; c1?: Pt; c2?: Pt }[];
+}
 
-export function loadUserTemplates(projectId: string): UserTemplate[] {
+const legacyKey = (projectId: string) =>
+  `avep3i2.spatial.templates.${projectId}`;
+
+/** Read any pre-durability localStorage captures — presentation
+ * residue only; never treated as owned creative assets. */
+export function loadLegacyTemplates(projectId: string): LegacyTemplate[] {
   try {
-    const raw = localStorage.getItem(key(projectId));
+    const raw = localStorage.getItem(legacyKey(projectId));
     if (!raw) return [];
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return [];
-    return arr.filter((t): t is UserTemplate =>
+    return arr.filter((t): t is LegacyTemplate =>
       t !== null && typeof t === "object" &&
-      (t as UserTemplate).version === TEMPLATE_CONTRACT);
+      (t as LegacyTemplate).version === TEMPLATE_CONTRACT &&
+      typeof (t as LegacyTemplate).name === "string");
   } catch { return []; }
 }
 
-export function saveUserTemplate(
-  projectId: string, t: UserTemplate,
-): UserTemplate[] {
-  const cur = loadUserTemplates(projectId)
-    .filter((x) => x.name !== t.name);
-  const next = [...cur, t].slice(0, 64);
-  try { localStorage.setItem(key(projectId), JSON.stringify(next)); }
-  catch { /* storage full/blocked — template still returned */ }
-  return next;
+/** Convert a legacy capture into the backend recipe document so an
+ * explicit user action can persist it via spatial.template.create. */
+export function legacyToDoc(t: LegacyTemplate): TemplateDoc {
+  return {
+    version: 1, name: t.name, created_from: t.created_from,
+    closed: t.closed, nodes: t.nodes, segments: t.segments,
+  };
 }
 
-export function deleteUserTemplate(
-  projectId: string, name: string,
-): UserTemplate[] {
-  const next = loadUserTemplates(projectId).filter((x) => x.name !== name);
-  try { localStorage.setItem(key(projectId), JSON.stringify(next)); }
-  catch { /* ignore */ }
-  return next;
+/** Drop one (or all) legacy entries — only ever on an explicit user
+ * action (saved-to-library or discard), never automatically. */
+export function discardLegacyTemplate(
+  projectId: string, name?: string,
+): void {
+  try {
+    if (name === undefined) {
+      localStorage.removeItem(legacyKey(projectId));
+      return;
+    }
+    const next = loadLegacyTemplates(projectId)
+      .filter((t) => t.name !== name);
+    if (next.length)
+      localStorage.setItem(legacyKey(projectId), JSON.stringify(next));
+    else localStorage.removeItem(legacyKey(projectId));
+  } catch { /* presentation-only */ }
 }
 
 /** Validate any emitted geometry through the canonical parser. */
@@ -300,4 +328,23 @@ export function loadNodeModes(pathId: string): NodeModeMap {
 export function saveNodeModes(pathId: string, m: NodeModeMap): void {
   try { localStorage.setItem(modeKey(pathId), JSON.stringify(m)); }
   catch { /* presentation-only; ignore */ }
+}
+
+/** Deterministic stale-metadata invalidation (I2-QM R02): node ids
+ * are recycled by the editor's `nextId`, so a deleted node's stored
+ * mode could silently attach to a NEW node later issued the same id.
+ * Drop every entry whose node is absent from the committed doc —
+ * metadata never travels across a topology change. Returns the same
+ * map (identity) when nothing was pruned. Geometry is never read or
+ * altered here; modes only steer drag behavior. */
+export function pruneNodeModes(
+  doc: SpatialPathDoc, m: NodeModeMap,
+): NodeModeMap {
+  const live = new Set(doc.nodes.map((n) => n.id));
+  let dropped = false;
+  const out: NodeModeMap = {};
+  for (const [k, v] of Object.entries(m)) {
+    if (live.has(k)) out[k] = v; else dropped = true;
+  }
+  return dropped ? out : m;
 }

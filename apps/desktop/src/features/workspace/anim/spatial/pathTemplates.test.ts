@@ -7,9 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpatialPathGeometry } from "../../../../api/types";
 import { parsePathGeometry, pathLength, type Pt } from "../spatialEval";
 import {
-  BUILTIN_IDS, BUILTINS, builtinGeometry, deleteUserTemplate,
-  instantiateTemplate, loadNodeModes, loadUserTemplates,
-  normalizeTemplate, saveNodeModes, saveUserTemplate,
+  BUILTIN_IDS, BUILTINS, builtinGeometry, discardLegacyTemplate,
+  instantiateTemplate, legacyToDoc, loadLegacyTemplates,
+  loadNodeModes, normalizeTemplate, pruneNodeModes, saveNodeModes,
   TEMPLATE_CONTRACT, validateGeometry,
 } from "./pathTemplates";
 
@@ -89,7 +89,8 @@ describe("user-template capture — spatialtemplate/v1", () => {
 
   it("normalizes geometry into a unit box, longest side = 1", () => {
     const t = normalizeTemplate(src(), "hook", "path-9");
-    expect(t.version).toBe(TEMPLATE_CONTRACT);
+    expect(t.version).toBe(1);              // spatialtemplate/v1 doc
+    expect(t.name).toBe("hook");
     expect(t.created_from).toBe("path-9");   // provenance only
     const xs = t.nodes.map((n) => n.x), ys = t.nodes.map((n) => n.y);
     expect(Math.min(...xs)).toBeCloseTo(0);
@@ -135,9 +136,12 @@ describe("user-template capture — spatialtemplate/v1", () => {
   });
 });
 
-describe("user-template persistence — local, disclosed, bounded", () => {
+describe("legacy localStorage templates — read/discard only, never "
+  + "silently migrated or lost", () => {
   /* happy-dom here exposes no Storage — stub a real-shaped one so the
-   * production localStorage code path is exercised as-is. */
+   * production localStorage code path is exercised as-is. Durable
+   * template rows live in the backend (spatial.template.* commands);
+   * this suite only covers the pre-R01 residue the editor surfaces. */
   const mem = new Map<string, string>();
   beforeEach(() => {
     mem.clear();
@@ -155,24 +159,41 @@ describe("user-template persistence — local, disclosed, bounded", () => {
     segments: [{ kind: "linear" as const }],
   });
 
-  it("saves, loads, replaces by name and deletes", () => {
-    saveUserTemplate("p1", tpl("alpha"));
-    saveUserTemplate("p1", tpl("beta"));
-    expect(loadUserTemplates("p1").map((t) => t.name))
-      .toEqual(["alpha", "beta"]);
-    saveUserTemplate("p1", tpl("alpha"));          // replace
-    expect(loadUserTemplates("p1").map((t) => t.name))
-      .toEqual(["beta", "alpha"]);
-    deleteUserTemplate("p1", "beta");
-    expect(loadUserTemplates("p1").map((t) => t.name)).toEqual(["alpha"]);
-    // projects are isolated
-    expect(loadUserTemplates("p2")).toEqual([]);
+  it("reads legacy captures per project and drops foreign rows", () => {
+    localStorage.setItem("avep3i2.spatial.templates.p1",
+      JSON.stringify([tpl("ok"), { version: "other/v9", name: "bad" },
+        { version: TEMPLATE_CONTRACT }]));        // nameless — dropped
+    expect(loadLegacyTemplates("p1").map((t) => t.name)).toEqual(["ok"]);
+    expect(loadLegacyTemplates("p2")).toEqual([]);
   });
 
-  it("drops foreign-contract rows on load", () => {
+  it("legacyToDoc produces the backend spatialtemplate/v1 document",
+    () => {
+      const d = legacyToDoc(tpl("keep"));
+      expect(d.version).toBe(1);
+      expect(d.name).toBe("keep");
+      expect(d.created_from).toBe("p1");
+      expect(d.nodes).toEqual([{ x: 0, y: 0 }, { x: 1, y: 0 }]);
+      expect(d.segments).toEqual([{ kind: "linear" }]);
+    });
+
+  it("discard removes one entry; discarding the last clears the key",
+    () => {
+      localStorage.setItem("avep3i2.spatial.templates.p1",
+        JSON.stringify([tpl("a"), tpl("b")]));
+      discardLegacyTemplate("p1", "a");
+      expect(loadLegacyTemplates("p1").map((t) => t.name))
+        .toEqual(["b"]);
+      discardLegacyTemplate("p1", "b");
+      expect(mem.has("avep3i2.spatial.templates.p1")).toBe(false);
+    });
+
+  it("discard-all removes the whole legacy key", () => {
     localStorage.setItem("avep3i2.spatial.templates.p1",
-      JSON.stringify([tpl("ok"), { version: "other/v9", name: "bad" }]));
-    expect(loadUserTemplates("p1").map((t) => t.name)).toEqual(["ok"]);
+      JSON.stringify([tpl("a"), tpl("b")]));
+    discardLegacyTemplate("p1");
+    expect(loadLegacyTemplates("p1")).toEqual([]);
+    expect(mem.has("avep3i2.spatial.templates.p1")).toBe(false);
   });
 
   it("node modes persist per path and disclose as preference", () => {
@@ -180,6 +201,28 @@ describe("user-template persistence — local, disclosed, bounded", () => {
     expect(loadNodeModes("path1")).toEqual(
       { n1: "smooth", n2: "corner" });
     expect(loadNodeModes("other")).toEqual({});
+  });
+
+  it("pruneNodeModes drops entries for nodes absent from the doc — " +
+    "stale metadata never attaches to a recycled id", () => {
+    const doc = parsePathGeometry({
+      version: 1, closed: false,
+      nodes: [{ id: "n1", x: 0, y: 0 }, { id: "n3", x: 5, y: 5 }],
+      segments: [{ id: "s1", kind: "linear" }],
+    });
+    // n3's mode belongs to a deleted node that reused the same id —
+    // the new n3 must not inherit it.
+    const pruned = pruneNodeModes(doc,
+      { n1: "smooth", n2: "unified" });
+    expect(pruned).toEqual({ n1: "smooth" });
+    // clean maps pass through identity (no churn)
+    const clean = { n1: "smooth", n3: "independent" } as const;
+    expect(pruneNodeModes(doc, clean as never)).toBe(clean);
+    // a doc-load prune fixes persisted residue too
+    saveNodeModes("p", { n1: "smooth", ghost: "unified" });
+    const m = pruneNodeModes(doc, loadNodeModes("p"));
+    saveNodeModes("p", m);
+    expect(loadNodeModes("p")).toEqual({ n1: "smooth" });
   });
 });
 

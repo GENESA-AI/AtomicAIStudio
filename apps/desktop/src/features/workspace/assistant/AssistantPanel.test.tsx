@@ -589,3 +589,81 @@ describe("AssistantPanel — isolation", () => {
     expect(fade.getAttribute("aria-pressed")).toBe("false");
   });
 });
+
+describe("AssistantPanel — spatial plan lifecycle (I2-QM R03)", () => {
+  beforeEach(() => {
+    cleanup(); vi.clearAllMocks(); seed();
+    apiFetch.mockImplementation(route);
+  });
+
+  const SPATIAL_REQ = (over: Record<string, unknown> = {}) => ({
+    label: "create path → bind clip → set ops",
+    geometry: { version: 1, closed: false, nodes: [], segments: [] },
+    ops: [{ op: "spatial.mode", clip_id: "c1", mode: "parametric" }],
+    stepLabels: ["create path", "bind clip", "set ops"],
+    stepIndex: 0, createdPathId: null, clipId: "c1",
+    ...over });
+
+  const seedSpatial = (req = SPATIAL_REQ()) => seed({
+    assistantSessions: { t1: {
+      recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
+      graphRequest: null, presetRequest: null, note: null,
+      spatialRequest: req } } });
+
+  const spatialSession = () =>
+    (sessions().t1 ?? {}) as {
+      spatialRequest: { stepIndex: number } | null;
+      note: string | null };
+
+  it("a plan pinned to another clip is disclosed stale — never " +
+    "silently retargeted", async () => {
+    seedSpatial(SPATIAL_REQ({ clipId: "c-other" }));
+    mount();
+    expect(await screen.findByTestId("assistant-spatial-stale"))
+      .toBeTruthy();
+    expect(screen.queryByTestId("assistant-spatial-step-preview-btn"))
+      .toBeNull();
+    expect(screen.queryByTestId("assistant-spatial-step-apply"))
+      .toBeNull();
+    expect(previewCommand).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it("cancel discards a fresh plan — nothing committed", async () => {
+    seedSpatial();
+    mount();
+    fireEvent.click(
+      await screen.findByTestId("assistant-spatial-cancel"));
+    await waitFor(() =>
+      expect(spatialSession().spatialRequest).toBeNull());
+    expect(spatialSession().note).toMatch(/nothing was committed/);
+    cleanup();
+  });
+
+  it("cancel after committed steps discloses the partial state", async () => {
+    seedSpatial(SPATIAL_REQ({ stepIndex: 1, createdPathId: "path-9" }));
+    mount();
+    // the partial-progress chip is always visible mid-plan
+    expect(await screen.findByTestId("assistant-spatial-partial"))
+      .toBeTruthy();
+    fireEvent.click(screen.getByTestId("assistant-spatial-cancel"));
+    await waitFor(() => {
+      const s = spatialSession();
+      expect(s.spatialRequest).toBeNull();
+      expect(s.note).toMatch(/1 of 3 steps were already committed/);
+      expect(s.note).toMatch(/path-9/);
+      expect(s.note).toMatch(/no automatic rollback/);
+    });
+    cleanup();
+  });
+
+  it("the pinned clip's plan previews step 1 only when that clip " +
+    "is selected", async () => {
+    seedSpatial();
+    mount();
+    const btn =
+      await screen.findByTestId("assistant-spatial-step-preview-btn");
+    expect(btn.textContent).toMatch(/Preview step 1/);
+    cleanup();
+  });
+});

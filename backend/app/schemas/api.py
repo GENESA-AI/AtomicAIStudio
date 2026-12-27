@@ -166,6 +166,9 @@ CommandType = Literal[
     "spatial.path.duplicate", "spatial.path.delete",
     "timeline.spatial.bind", "timeline.spatial.unbind",
     "timeline.spatial.update",
+    # AVEP-3-I2 — durable spatial-template library.
+    "spatial.template.create", "spatial.template.update",
+    "spatial.template.duplicate", "spatial.template.delete",
 ]
 
 

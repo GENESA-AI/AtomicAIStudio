@@ -16,15 +16,47 @@ import type { SpatialPathGeometry } from "../../../../api/types";
 
 /* ── governed-bridge mock — commits are captured, not sent ───────── */
 
-const commitSpatial = vi.fn(() => Promise.resolve({}));
+const tplRows: Record<string, unknown>[] = [];
+const commitSpatial = vi.fn(
+  (_pid: string, type: string, payload: Record<string, unknown>) => {
+    // Mirror the backend: a governed create lands a durable row the
+    // next listSpatialTemplates call returns.
+    if (type === "spatial.template.create") {
+      tplRows.push({
+        id: `tpl-${tplRows.length + 1}`, scope: "project",
+        name: payload.name, description: null, schema_version: 1,
+        contract: "spatialtemplate/v1", template: payload.template,
+        provenance: {}, revision: 1,
+        created_at: "t", updated_at: "t" });
+    }
+    if (type === "spatial.template.delete") {
+      const i = tplRows.findIndex((r) => r.id === payload.template_id);
+      if (i >= 0) tplRows.splice(i, 1);
+    }
+    return Promise.resolve({});
+  });
 const previewSpatial = vi.fn(() => Promise.resolve({}));
 vi.mock("../spatialBridge", async (importActual) => {
   const real = await importActual<
     typeof import("../spatialBridge")>();
   return {
     ...real,
-    commitSpatial: (...a: unknown[]) => commitSpatial(...a),
+    commitSpatial: (...a: unknown[]) =>
+      commitSpatial(a[0] as string, a[1] as string,
+        a[2] as Record<string, unknown>),
     previewSpatial: (...a: unknown[]) => previewSpatial(...a),
+  };
+});
+
+/* ── api client mock — the template list endpoint is read-only ───── */
+
+vi.mock("../../../../api/client", async (importActual) => {
+  const real = await importActual<
+    typeof import("../../../../api/client")>();
+  return {
+    ...real,
+    listSpatialTemplates: () =>
+      Promise.resolve(tplRows.map((r) => ({ ...r }))),
   };
 });
 
@@ -121,6 +153,7 @@ const canvas = () => screen.getByTestId("spatial-canvas");
 beforeEach(() => {
   commitSpatial.mockClear();
   previewSpatial.mockClear();
+  tplRows.length = 0;
   mem.clear();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null,
@@ -401,12 +434,70 @@ describe("templates", () => {
     cleanup();
   });
 
-  it("captures the drawn path as a user template", async () => {
+  it("captures the drawn path as a durable governed template", async () => {
     mount(false);
     fireEvent.change(screen.getByLabelText("Template name"),
       { target: { value: "hook" } });
     fireEvent.click(screen.getByTestId("tpl-capture"));
+    await waitFor(() => expect(commitSpatial).toHaveBeenCalledTimes(1));
+    const [pid, type, payload] = commitSpatial.mock.calls.at(-1)! as
+      [string, string, Record<string, unknown>];
+    expect(pid).toBe("p1");
+    expect(type).toBe("spatial.template.create");
+    expect(payload.name).toBe("hook");
+    expect(payload.scope).toBe("project");
+    const doc = payload.template as {
+      version: number; closed: boolean;
+      nodes: { x: number; y: number }[] };
+    expect(doc.version).toBe(1);
+    expect(doc.nodes.length).toBe(3);
+    // the created row is listed for reuse
     expect(await screen.findByTestId("tpl-use-hook")).toBeTruthy();
+    cleanup();
+  });
+
+  it("deletes a template row through the governed command, revision " +
+    "pinned", async () => {
+    tplRows.push({
+      id: "tpl-9", scope: "project", name: "hook", description: null,
+      schema_version: 1, contract: "spatialtemplate/v1",
+      template: { version: 1, closed: false,
+        nodes: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
+        segments: [{ kind: "linear" }] },
+      provenance: {}, revision: 4, created_at: "t", updated_at: "t" });
+    mount(false);
+    expect(await screen.findByTestId("tpl-use-hook")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Delete template hook"));
+    await waitFor(() => expect(commitSpatial).toHaveBeenCalledTimes(1));
+    const [, type, payload] = commitSpatial.mock.calls.at(-1)! as
+      [string, string, Record<string, unknown>];
+    expect(type).toBe("spatial.template.delete");
+    expect(payload.template_id).toBe("tpl-9");
+    expect(payload.expected_template_revision).toBe(4);
+    await waitFor(() =>
+      expect(screen.queryByTestId("tpl-use-hook")).toBeNull());
+    cleanup();
+  });
+
+  it("legacy localStorage captures are offered for explicit save, " +
+    "not silently migrated", async () => {
+    mem.set("avep3i2.spatial.templates.p1", JSON.stringify([{
+      version: "spatialtemplate/v1", name: "old", created_from: "p9",
+      closed: false, nodes: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
+      segments: [{ kind: "linear" }] }]));
+    mount(false);
+    expect(await screen.findByTestId("tpl-legacy-old")).toBeTruthy();
+    expect(screen.queryByTestId("tpl-use-old")).toBeNull();
+    fireEvent.click(screen.getByTestId("tpl-legacy-old"));
+    await waitFor(() => expect(commitSpatial).toHaveBeenCalledTimes(1));
+    const [, type, payload] = commitSpatial.mock.calls.at(-1)! as
+      [string, string, Record<string, unknown>];
+    expect(type).toBe("spatial.template.create");
+    expect(payload.name).toBe("old");
+    // saved — the legacy entry is gone and the row is listed
+    await waitFor(() =>
+      expect(screen.queryByTestId("tpl-legacy-old")).toBeNull());
+    expect(await screen.findByTestId("tpl-use-old")).toBeTruthy();
     cleanup();
   });
 });

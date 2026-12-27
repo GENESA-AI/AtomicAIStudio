@@ -16,13 +16,15 @@ import {
 import type {
   SpatialBindingRow, SpatialPathRow, TimelineClip, TimelineDetail,
 } from "../../../../api/types";
+import { listSpatialTemplates } from "../../../../api/client";
 import { useApp } from "../../../../stores/appStore";
 import {
   evalBinding, parsePathGeometry,
   type Pt, type SpatialPathDoc,
 } from "../spatialEval";
 import {
-  commitSpatial, opProgressDelete, opProgressMove, opProgressSet,
+  commitSpatial, createTemplatePayload, deleteTemplatePayload,
+  opProgressDelete, opProgressMove, opProgressSet,
   updatePathPayload, updatePayload,
 } from "../spatialBridge";
 import {
@@ -37,9 +39,10 @@ import {
   type NodeMode, type SnapSpec,
 } from "./pathGeom";
 import {
-  BUILTINS, builtinGeometry, deleteUserTemplate, instantiateTemplate,
-  loadNodeModes, loadUserTemplates, normalizeTemplate, saveNodeModes,
-  saveUserTemplate,
+  BUILTINS, builtinGeometry, discardLegacyTemplate,
+  instantiateTemplate, legacyToDoc, loadLegacyTemplates, loadNodeModes,
+  normalizeTemplate, pruneNodeModes, saveNodeModes,
+  type LegacyTemplate, type TemplateRow,
 } from "./pathTemplates";
 import { clipTlExtent } from "../../timelineMath";
 
@@ -83,7 +86,8 @@ export function SpatialEditor({ path, clip, detail, clipLocal, busy,
   const [ghost, setGhost] = useState<SpatialPathDoc | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selSeg, setSelSeg] = useState<string | null>(null);
-  const [modes, setModes] = useState(() => loadNodeModes(path.id));
+  const [modes, setModes] = useState(
+    () => pruneNodeModes(doc, loadNodeModes(path.id)));
   const [viewport, setViewport] = useState<Viewport>(
     () => ({ zoom: 1, cx: compW / 2, cy: compH / 2 }));
   const [snap, setSnap] = useState<SnapSpec>({
@@ -100,8 +104,9 @@ export function SpatialEditor({ path, clip, detail, clipLocal, busy,
   const [showSpeed, setShowSpeed] = useState(true);
   const [progressVal, setProgressVal] = useState("");
   const [selKeyId, setSelKeyId] = useState<string | null>(null);
-  const [userTemplates, setUserTemplates] = useState(
-    () => loadUserTemplates(projectId));
+  const [userTemplates, setUserTemplates] = useState<TemplateRow[]>([]);
+  const [legacyTemplates, setLegacyTemplates] = useState<LegacyTemplate[]>(
+    () => loadLegacyTemplates(projectId));
   const [tplName, setTplName] = useState("");
   const drag = useRef<{
     kind: "node" | "handle" | "marquee" | "pan" | "draw" | null;
@@ -114,9 +119,23 @@ export function SpatialEditor({ path, clip, detail, clipLocal, busy,
     ? { ...draw, nodes: draw.nodes, segments: draw.segments } as SpatialPathDoc
     : ghost ?? doc;
 
-  useEffect(() => { setModes(loadNodeModes(path.id)); }, [path.id]);
-  useEffect(() => { setUserTemplates(loadUserTemplates(projectId)); },
-    [projectId]);
+  useEffect(() => {
+    // Node ids are recycled — a mode entry for a deleted node must
+    // never attach to a new node issued the same id (R02).
+    const m = pruneNodeModes(doc, loadNodeModes(path.id));
+    setModes(m); saveNodeModes(path.id, m);
+  }, [path.id, doc]);
+  useEffect(() => {
+    // Durable template library — governed rows, not local state.
+    let live = true;
+    setLegacyTemplates(loadLegacyTemplates(projectId));
+    listSpatialTemplates(projectId)
+      .then((rows) => { if (live) setUserTemplates(rows); })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => { live = false; };
+  }, [projectId]);
   useEffect(() => {
     // Drop selections that no longer exist (committed refresh).
     setSelected((cur) => {
@@ -755,31 +774,77 @@ export function SpatialEditor({ path, clip, detail, clipLocal, busy,
           placeholder="template name" aria-label="Template name"
           className="w-24 rounded border border-line bg-panel px-1 py-0.5" />
         <button disabled={dis || !tplName.trim()}
-          onClick={() => {
-            const t = normalizeTemplate(shown, tplName.trim(), path.id);
-            setUserTemplates(saveUserTemplate(projectId, t));
+          onClick={() => void run(async () => {
+            const doc = normalizeTemplate(shown, tplName.trim(), path.id);
+            await commitSpatial(projectId, "spatial.template.create",
+              createTemplatePayload({
+                name: tplName.trim(), template: doc, scope: "project",
+              }));
+            setUserTemplates(await listSpatialTemplates(projectId));
             setTplName("");
-            setNote("captured — user templates are editor convenience " +
-              "storage; instantiated paths are the authoritative rows");
-          }}
+            setNote("captured to the project template library — a " +
+              "durable governed entity (backup + duplication safe)");
+          })}
           className="rounded border border-line px-2 py-0.5 text-muted hover:text-fg"
           data-testid="tpl-capture">Capture</button>
         {userTemplates.map((t) => (
-          <span key={t.name} className="flex items-center gap-1">
+          <span key={t.id} className="flex items-center gap-1">
             <button disabled={dis}
+              title={`${t.scope} template · rev ${t.revision}`}
               onClick={() => void createPath(
-                instantiateTemplate(t, {
+                instantiateTemplate(t.template, {
                   x: compW * 0.1, y: compH * 0.1,
                   w: compW * 0.8, h: compH * 0.8 }),
                 t.name)}
               className="rounded border border-teal/40 px-2 py-0.5 text-teal"
               data-testid={`tpl-use-${t.name}`}>{t.name}</button>
-            <button onClick={() =>
-                setUserTemplates(deleteUserTemplate(projectId, t.name))}
+            <button disabled={dis}
+              onClick={() => void run(async () => {
+                await commitSpatial(projectId, "spatial.template.delete",
+                  deleteTemplatePayload(t.id, t.revision));
+                setUserTemplates(await listSpatialTemplates(projectId));
+              })}
               aria-label={`Delete template ${t.name}`}
-              className="text-faint hover:text-red-300">✕</button>
+              className="text-faint hover:text-red-300
+                disabled:opacity-40">✕</button>
           </span>
         ))}
+        {legacyTemplates.length > 0 && (
+          <span className="flex items-center gap-1 border-l border-line pl-2"
+            data-testid="legacy-templates">
+            <span className="text-faint">local:</span>
+            {legacyTemplates.map((t) => (
+              <span key={t.name} className="flex items-center gap-0.5">
+                <button disabled={dis}
+                  title={"legacy localStorage capture — not durable; " +
+                    "save it to the library or discard it"}
+                  onClick={() => void run(async () => {
+                    await commitSpatial(projectId,
+                      "spatial.template.create",
+                      createTemplatePayload({
+                        name: t.name, template: legacyToDoc(t),
+                        scope: "project",
+                      }));
+                    discardLegacyTemplate(projectId, t.name);
+                    setLegacyTemplates(loadLegacyTemplates(projectId));
+                    setUserTemplates(
+                      await listSpatialTemplates(projectId));
+                  })}
+                  className="rounded border border-amber-400/40 px-2 py-0.5
+                    text-amber-300"
+                  data-testid={`tpl-legacy-${t.name}`}>{t.name} → save</button>
+                <button disabled={dis}
+                  onClick={() => {
+                    discardLegacyTemplate(projectId, t.name);
+                    setLegacyTemplates(loadLegacyTemplates(projectId));
+                  }}
+                  aria-label={`Discard legacy template ${t.name}`}
+                  className="text-faint hover:text-red-300
+                    disabled:opacity-40">✕</button>
+              </span>
+            ))}
+          </span>
+        )}
       </div>
 
       {/* progress lane — bound clip's progress channel on the shared

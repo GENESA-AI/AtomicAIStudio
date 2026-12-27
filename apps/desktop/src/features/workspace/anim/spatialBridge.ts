@@ -21,6 +21,8 @@ export const SPATIAL_COMMAND_TYPES = [
   "spatial.path.duplicate", "spatial.path.delete",
   "timeline.spatial.bind", "timeline.spatial.unbind",
   "timeline.spatial.update",
+  "spatial.template.create", "spatial.template.update",
+  "spatial.template.duplicate", "spatial.template.delete",
 ] as const;
 export type SpatialCommandType = (typeof SPATIAL_COMMAND_TYPES)[number];
 
@@ -169,4 +171,46 @@ export const deletePathPayload = (
   path_id: pathId,
   ...(expectedPathRevision !== undefined
     ? { expected_path_revision: expectedPathRevision } : {}),
+});
+
+/* ── durable template library payloads (AVEP-3-I2 — project entity
+ * commands; expected_template_revision guards stale library views) ── */
+
+export const createTemplatePayload = (f: {
+  name: string; template: unknown;
+  scope?: "project" | "shared"; description?: string;
+  provenance?: Record<string, unknown>;
+}): Record<string, unknown> => ({
+  name: f.name, template: f.template,
+  ...(f.scope !== undefined ? { scope: f.scope } : {}),
+  ...(f.description !== undefined ? { description: f.description } : {}),
+  ...(f.provenance !== undefined ? { provenance: f.provenance } : {}),
+});
+
+export const updateTemplatePayload = (f: {
+  templateId: string; name?: string; description?: string;
+  template?: unknown; expectedTemplateRevision?: number;
+}): Record<string, unknown> => ({
+  template_id: f.templateId,
+  ...(f.name !== undefined ? { name: f.name } : {}),
+  ...(f.description !== undefined ? { description: f.description } : {}),
+  ...(f.template !== undefined ? { template: f.template } : {}),
+  ...(f.expectedTemplateRevision !== undefined
+    ? { expected_template_revision: f.expectedTemplateRevision } : {}),
+});
+
+export const duplicateTemplatePayload = (f: {
+  templateId: string; name?: string; scope?: "project" | "shared";
+}): Record<string, unknown> => ({
+  template_id: f.templateId,
+  ...(f.name !== undefined ? { name: f.name } : {}),
+  ...(f.scope !== undefined ? { scope: f.scope } : {}),
+});
+
+export const deleteTemplatePayload = (
+  templateId: string, expectedTemplateRevision?: number,
+): Record<string, unknown> => ({
+  template_id: templateId,
+  ...(expectedTemplateRevision !== undefined
+    ? { expected_template_revision: expectedTemplateRevision } : {}),
 });

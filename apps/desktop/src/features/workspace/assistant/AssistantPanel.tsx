@@ -216,6 +216,10 @@ export function AssistantPanel() {
   const spatialStepPayload = () => {
     const r = session.spatialRequest;
     if (!r || !clip || !detail) return null;
+    /* I2-QM (R03) — the recipe is pinned to the clip it was planned
+     * for; a clip switch mid-plan never retargets a step (the card
+     * discloses staleness instead of previewing). */
+    if (clip.id !== r.clipId) return null;
     if (r.stepIndex === 0) {
       return { command: "spatial.path.create" as const,
         payload: { name: `assistant ${r.label.split(" (")[0]}`,
@@ -274,7 +278,39 @@ export function AssistantPanel() {
               "(inert); enable it in the Spatial panel"
             : `step ${r.stepIndex + 1} committed — ` +
               `${r.stepLabels[r.stepIndex + 1]} next` });
-      }));
+      })).then((ok) => {
+        /* I2-QM (R03) — a refused/failed step leaves earlier commits
+         * in place: the partial state is disclosed explicitly (never
+         * presented as all-or-nothing); the step stays pending and
+         * can be retried, undone per step, or cancelled. */
+        if (!ok && r.stepIndex > 0) {
+          patchSession({ note:
+            `step ${r.stepIndex + 1} failed — ${r.stepIndex} earlier ` +
+            "step(s) already committed; the recipe is PARTIAL" +
+            (r.createdPathId
+              ? ` — path '${r.createdPathId}' remains in the library`
+              : "") +
+            "; undo per step from the workspace header or cancel " +
+            "the plan" });
+        }
+      });
+  };
+
+  /** I2-QM (R03) — explicit plan cancellation; discloses any steps
+   * already committed (no silent rollback claim). */
+  const cancelSpatialPlan = () => {
+    const r = session.spatialRequest;
+    if (!r) return;
+    setSpatialStepProposal(null);
+    patchSession({ spatialRequest: null,
+      note: r.stepIndex > 0
+        ? `plan cancelled — ${r.stepIndex} of ` +
+          `${r.stepLabels.length} steps were already committed ` +
+          "(no automatic rollback)" +
+          (r.createdPathId
+            ? `; path '${r.createdPathId}' remains in the library`
+            : "")
+        : "plan cancelled — nothing was committed" });
   };
 
   /** AVEP-2-I4 — stage a pinned preset apply from a recommendation or
@@ -385,7 +421,8 @@ export function AssistantPanel() {
               Record<string, unknown>,
             ops: spPlan.ops.map((o) => ({ ...o, clip_id: clip.id })),
             stepLabels: spPlan.steps.map((s) => s.label),
-            stepIndex: 0, createdPathId: null },
+            stepIndex: 0, createdPathId: null,
+            clipId: clip.id },
           note: discarded ?? spPlan.explain[0] ?? null,
           ...(discarded ? { stagedOpsJson: null } : {}) });
       }
@@ -828,6 +865,16 @@ export function AssistantPanel() {
                 {session.spatialRequest.stepIndex <
                   session.spatialRequest.stepLabels.length ? (
                   <>
+                    {clip && clip.id !== session.spatialRequest.clipId ? (
+                      <p className="mt-1 text-amber-300"
+                        data-testid="assistant-spatial-stale">
+                        this plan was staged for clip{" "}
+                        {session.spatialRequest.clipId} — the selected
+                        clip changed; it is never retargeted silently.
+                        Reselect that clip to continue, or cancel.
+                      </p>
+                    ) : (
+                    <>
                     {spatialStepProposal && (
                       <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
                         data-testid="assistant-spatial-step-preview">
@@ -866,6 +913,27 @@ export function AssistantPanel() {
                           className="rounded border border-line px-2.5 py-1 text-muted">
                           Back
                         </button>
+                      )}
+                    </div>
+                    </>
+                    )}
+                    <div className="mt-1 flex items-center gap-2">
+                      <button disabled={busy}
+                        onClick={cancelSpatialPlan}
+                        className="rounded border border-line px-2 py-0.5
+                          text-faint hover:text-red-300
+                          disabled:opacity-40"
+                        data-testid="assistant-spatial-cancel">
+                        Cancel plan
+                      </button>
+                      {session.spatialRequest.stepIndex > 0 && (
+                        <span className="text-faint"
+                          data-testid="assistant-spatial-partial">
+                          partial —{" "}
+                          {session.spatialRequest.stepIndex} of{" "}
+                          {session.spatialRequest.stepLabels.length}{" "}
+                          steps committed
+                        </span>
                       )}
                     </div>
                   </>

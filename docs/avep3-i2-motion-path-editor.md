@@ -16,6 +16,9 @@ component state only; the doc is written on release. Node modes
 (corner/smooth/unified) are **presentation metadata** persisted in
 `localStorage` per path/node — not authoritative state; converting a
 mode rewrites handles deterministically and discloses geometry changes.
+Because node ids are recycled, `pruneNodeModes` drops every mode entry
+whose node is absent from the committed doc — stale metadata can never
+attach to a new node, and metadata never alters committed geometry.
 
 | Surface | Path |
 |---|---|
@@ -47,13 +50,25 @@ mode rewrites handles deterministically and discloses geometry changes.
   (raw) / distance modes, forward/reverse, hold/linear/ease/bezier
   interpolation all map to existing governed ops.
 - **Templates**: built-in `spatialtemplate/v1` recipes (entrance/exit,
-  curved entrance, arc, S-curve, orbit, directional sweep) + governed
-  user capture/reuse (localStorage `spatialeditor/v1` presentation
-  store; not project-authoritative).
+  curved entrance, arc, S-curve, orbit, directional sweep) stay
+  frontend generators. **User captures are durable governed entities**
+  — `spatial_templates` rows mutated only through the
+  `spatial.template.create/update/duplicate/delete` commands
+  (revision-pinned, audited; scope `project` rides backups, `shared`
+  is global and never packaged). They are listed via
+  `GET /spatial-templates`, survive project duplication with fresh
+  identities and provenance, and travel inside the backup package.
+  Pre-durability localStorage captures are surfaced as "local" chips
+  for explicit save/discard — never silently migrated or dropped.
 - **Assistant**: bounded grammar (shape, direction/placement, duration,
   easing, progress mode, orientation, snapping) → typed multi-step
-  plans (create → bind → configure) approved per step; ambiguous or
-  unsupported intent refuses with an explanation. No external AI.
+  plans (create → bind → configure), each step previewed and committed
+  separately, strictly in order. The plan is pinned to the clip it was
+  staged for — a mid-plan clip switch discloses staleness and refuses
+  retargeting; a failed step discloses which earlier steps already
+  committed (partial state, never all-or-nothing); Cancel abandons the
+  plan with an explicit committed-steps note. Ambiguous or unsupported
+  intent refuses with an explanation. No external AI.
 
 ## Bounds and limits (all enforced)
 
@@ -87,6 +102,20 @@ hardware-accelerated claim (I1-L03 retained).
 - Backend: `test_avep3_i2_editor_shapes.py` — editor-emitted geometry
   docs + batches through the real UCC path, revision conflicts,
   session undo/redo, lifecycle, measurement.
+  `test_avep3_i2_templates.py` — durable template lifecycle: governed
+  create/update/duplicate/delete with revision pins, validation
+  refusals, backup round-trip with fresh identities, shared-scope
+  non-packaging, `project.duplicate` copy, and v10-reader refusal of
+  a v11 package.
+
+## Persistence note (QM R01)
+
+Durable templates required one additive migration —
+`0035_i2_spatial_templates` on the `0034_i1` head — and backup
+`FORMAT_VERSION` 10 → 11 (`spatial_templates` entity table). A v10
+reader refuses a v11 package at the manifest gate; a v11 reader still
+reads ≤ v10 packages. No schema discrimination or preset semantics
+changed — the store mirrors `anim_presets`/`spatial_store`.
 
 ## Deferred / not implemented
 

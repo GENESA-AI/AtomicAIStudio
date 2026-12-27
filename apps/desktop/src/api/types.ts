@@ -1741,6 +1741,36 @@ export interface SpatialPathRow {
   updated_at: string;
 }
 
+/** AVEP-3-I2 — the durable spatialtemplate/v1 recipe document stored
+ * inside a SpatialTemplateRow (unit-box normalized nodes). */
+export interface SpatialTemplateDoc {
+  version: 1;
+  name?: string;
+  created_from?: string;
+  closed: boolean;
+  nodes: { x: number; y: number }[];
+  segments: { kind: "linear" | "cubic";
+              c1?: [number, number]; c2?: [number, number] }[];
+  defaults?: Record<string, unknown>;
+}
+
+/** AVEP-3-I2 — one durable user template row (GET /spatial-templates;
+ * project + shared scope). Built-in recipes are frontend code and
+ * never appear here. */
+export interface SpatialTemplateRow {
+  id: string;
+  scope: "project" | "shared";
+  name: string;
+  description: string | null;
+  schema_version: number;
+  contract: string;
+  template: SpatialTemplateDoc;
+  provenance: Record<string, unknown>;
+  revision: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 /** AVEP-3-I1 — spatialbind/v1 per-clip binding state as persisted on
  * spatial_bindings rows (clip-local/source_content time domains are
  * operational; composition/normalized are representation-reserved and
