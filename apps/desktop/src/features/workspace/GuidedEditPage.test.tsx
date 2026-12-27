@@ -56,6 +56,8 @@ vi.mock("../../stores/appStore", () => ({
     editFrame: EDIT.frame,
     pendingEdit: EDIT.pending,
     editBatchDraft: null,
+    previewProxyProfile: null,
+    jobs: {},
     ...EDIT_ACTIONS,
   }),
 }));
@@ -71,6 +73,10 @@ import type { PendingEditProposal } from "../../stores/appStore";
   editFrame: EDIT.frame,
   pendingEdit: EDIT.pending,
   editBatchDraft: null,
+  previewProxyProfile: null,
+  jobs: {},
+  setEditFrame: EDIT_ACTIONS.setEditFrame,
+  setPreviewProxyProfile: () => undefined,
   ...EDIT_ACTIONS,
 });
 

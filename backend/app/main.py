@@ -204,6 +204,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for run in s.execute(_select(BackupRun).where(BackupRun.status == "running")).scalars():
                     run.status = "failed"
                     run.error = "interrupted by application stop"
+                # P-3 — proxy rows left 'generating' by a crash whose
+                # job is terminal are marked honestly; rows whose job
+                # was re-queued stay generating and complete normally.
+                from app.domain import proxy as pxd
+                orphaned = pxd.reconcile_orphans(s)
+                if orphaned:
+                    log.info("marked %d orphaned proxy row(s)", orphaned)
                 s.commit()
             await job_engine.start()
             # S2 — staged-upload retention sweep, after job reconcile so

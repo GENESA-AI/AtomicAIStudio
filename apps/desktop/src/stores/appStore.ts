@@ -184,6 +184,13 @@ interface AppState {
    * per-timeline recommendation/override context. */
   assistantOpen: boolean;
   assistantSessions: Record<string, AssistantSession>;
+  /** P-3 — shared preview source representation: null = Original;
+   * otherwise the selected proxy profile ("p540"|"p720"|"p1080").
+   * Explicit user selection only — surfaces never auto-escalate. It
+   * persists across workspace switches so Guided/Pro/Animation agree;
+   * the player reports missing/stale proxies honestly instead of
+   * silently substituting. */
+  previewProxyProfile: string | null;
   setReady: (v: boolean) => void;
   setWsConnected: (v: boolean) => void;
   setPage: (p: Page) => void;
@@ -217,6 +224,7 @@ interface AppState {
   selectEditTimeline: (id: string | null) => void;
   selectEditClip: (id: string | null) => void;
   setEditFrame: (f: number) => void;
+  setPreviewProxyProfile: (p: string | null) => void;
   selectEditTrack: (id: string | null) => void;
   selectEditClips: (ids: string[]) => void;
   setPendingEdit: (p: PendingEditProposal | null) => void;
@@ -267,6 +275,7 @@ export const useApp = create<AppState>((set, get) => ({
   pendingEdit: null,
   editBatchDraft: null,
   editGraphSel: null,
+  previewProxyProfile: null,
   assistantOpen: false,
   assistantSessions: {},
   setReady: (ready) => set({ ready }),
@@ -352,6 +361,10 @@ export const useApp = create<AppState>((set, get) => ({
       assetMissingOnly: false,
       assetsOffset: 0,
       assetsLoading: false,
+      // P-3 — a proxy selection is per-project derived media; a row in
+      // project A is meaningless in B, so the selection resets rather
+      // than landing every clip on 'missing'.
+      previewProxyProfile: null,
       entities: { character: [], world: [], location: [] },
       entityRevisions: {},
       backups: [],
@@ -509,6 +522,8 @@ export const useApp = create<AppState>((set, get) => ({
     set({ editClipId, editGraphSel: null }),
   setEditFrame: (editFrame) =>
     set({ editFrame: Math.max(0, Math.floor(editFrame)) }),
+  setPreviewProxyProfile: (previewProxyProfile) =>
+    set({ previewProxyProfile }),
   selectEditTrack: (editTrackId) => set({ editTrackId }),
   selectEditClips: (editClipIds) =>
     set((s) => {

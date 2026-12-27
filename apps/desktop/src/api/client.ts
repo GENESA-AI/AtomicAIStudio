@@ -111,6 +111,34 @@ export async function fetchAssetObjectUrl(
     mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
 }
 
+/** P-3 — proxy lifecycle rows for a project (or one asset when
+ * `assetId` is given, which also returns the admission verdict). */
+export async function listMediaProxies(
+  projectId: string, assetId?: string,
+): Promise<import("./types").ProxyListResponse> {
+  const q = assetId ? `?asset_id=${assetId}` : "";
+  return apiFetch(`/api/projects/${projectId}/proxies${q}`);
+}
+
+/** P-3 — authenticated fetch of one ready proxy's blob; same
+ * token-in-header convention as asset bytes. The route refuses
+ * non-ready/stale proxies, so a fetched URL is always a servable,
+ * source-bound proxy. */
+export async function fetchProxyObjectUrl(
+  projectId: string, proxyId: string,
+): Promise<string> {
+  const { baseUrl, token } = await getBackendInfo();
+  const res = await fetch(
+    `${baseUrl}/api/projects/${projectId}/proxies/${proxyId}/file`,
+    { headers: { "X-Atomic-Token": token } },
+  );
+  if (!res.ok) throw new Error(`${res.status}`);
+  const buf = await res.arrayBuffer();
+  const mime = sniffMediaType(buf);
+  return URL.createObjectURL(
+    mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
+}
+
 /** Same authenticated fetch, returning raw bytes — for consumers that
  * decode rather than display (N2-F audio preview). Avoids the
  * blob-URL → fetch round-trip, which WebView2's custom scheme cannot

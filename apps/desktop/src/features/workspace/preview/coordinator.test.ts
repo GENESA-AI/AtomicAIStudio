@@ -138,6 +138,37 @@ describe("PreviewCoordinator", () => {
     expect(states).toEqual(["loading", "ready"]);
   });
 
+  it("P-3 — proxy refresh/profile switch mid-attach must not strand it",
+    async () => {
+      // refreshProxies/setSourceProfile bump the request generation to
+      // supersede decodes; an in-flight attach has its own generation —
+      // a mid-flight bump must not leave the state stuck 'loading'.
+      const ctx = recCtx();
+      const c = new PreviewCoordinator();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      apiFetch.mockImplementation(async () => {
+        await gate;
+        return { items: [ASSET()], total: 1 };
+      });
+      const pending = c.attach(ctx, DETAIL(), "p");
+      await c.refreshProxies([{
+        id: "px1", asset_id: "a",
+        source_version_id: "v", source_sha256: "ab".repeat(32),
+        profile: "p540", fingerprint: "f", status: "ready",
+        proxy_sha256: "cd".repeat(32), byte_size: 1,
+        width: 640, height: 360, fps: "24/1",
+        duration_s: 3, codec: "h264", frames: 72,
+        job_id: null, error: null, contract: {},
+        file_url: "/api/projects/p/proxies/px1/file",
+        created_at: "2026-01-01", updated_at: "2026-01-01",
+      }]);
+      c.setSourceProfile("p540");
+      release();
+      await pending;
+      expect(c.state).toBe("ready");
+    });
+
   it("requestFrame decodes and paints the mapped source frame", async () => {
     const ctx = recCtx();
     const c = new PreviewCoordinator();

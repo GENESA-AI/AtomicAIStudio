@@ -93,6 +93,8 @@ CommandType = Literal[
     "location.unarchive", "location.revert",
     "asset.import", "asset.share", "asset.link", "asset.relink", "assets.verify",
     "asset.waveform",
+    # P-3 — governed source-proxy generation + deletion (derived media)
+    "asset.proxy.generate", "asset.proxy.delete",
     "backup.export", "backup.import", "backup.restore",
     "scene.create", "scene.update", "scene.archive", "scene.unarchive",
     "scene.revert", "scene.duplicate", "scene.move",

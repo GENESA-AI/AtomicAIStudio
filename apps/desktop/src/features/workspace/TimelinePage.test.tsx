@@ -46,6 +46,8 @@ vi.mock("../../stores/appStore", () => ({
     editFrame: EDIT.frame,
     pendingEdit: EDIT.pending,
     editBatchDraft: EDIT.batchDraft,
+    previewProxyProfile: null,
+    jobs: {},
     ...EDIT_ACTIONS,
   }),
 }));
@@ -76,6 +78,10 @@ import { useApp } from "../../stores/appStore";
   editFrame: EDIT.frame,
   pendingEdit: EDIT.pending,
   editBatchDraft: EDIT.batchDraft,
+  previewProxyProfile: null,
+  jobs: {},
+  setEditFrame: EDIT_ACTIONS.setEditFrame,
+  setPreviewProxyProfile: () => undefined,
   ...EDIT_ACTIONS,
 });
 

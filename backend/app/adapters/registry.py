@@ -26,6 +26,7 @@ from app.adapters.mock_video import MockVideoAdapter
 from app.adapters.persistent_mock import PersistentMockAdapter
 from app.adapters.ops import (
     AssetImportAdapter,
+    AssetProxyAdapter,
     AssetRelinkAdapter,
     AssetsVerifyAdapter,
     AssetWaveformAdapter,
@@ -99,6 +100,7 @@ class AdapterRegistry:
         if session_factory is not None and storage is not None:
             for cls in (
                 AssetImportAdapter,
+                AssetProxyAdapter,
                 AssetRelinkAdapter,
                 AssetsVerifyAdapter,
                 AssetWaveformAdapter,

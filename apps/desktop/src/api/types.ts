@@ -750,6 +750,47 @@ export interface Asset {
   media_json?: Record<string, unknown>;
 }
 
+/** P-3 — a source-media proxy lifecycle row (app/domain/proxy.py
+ * `out_dict` + the list route's `file_url`). Proxies are derived
+ * preview media: never part of export plans, backups or timeline
+ * authority — the player binds them explicitly per selection. */
+export interface MediaProxy {
+  id: string;
+  asset_id: string;
+  source_version_id: string | null;
+  source_sha256: string;
+  profile: string;               // "p540" | "p720" | "p1080"
+  fingerprint: string;
+  /** generating | ready | failed | stale | missing — 'stale' and
+   * 'missing' are honest server-side states (source replaced / CAS
+   * blob gone), not client guesses. */
+  status: string;
+  proxy_sha256: string | null;
+  byte_size: number | null;
+  width: number | null;
+  height: number | null;
+  fps: string | null;
+  duration_s: number | null;
+  codec: string | null;
+  frames: number | null;
+  job_id: string | null;
+  error: string | null;
+  /** Present iff the row is servable (ready + fresh + verified blob). */
+  file_url: string | null;
+  contract: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ProxyListResponse {
+  proxies: MediaProxy[];
+  profiles?: Record<string, { label: string; max_h: number }>;
+  default_profile?: string;
+  quota_bytes?: number;
+  used_bytes?: number;
+  admission?: { admitted: boolean; reasons: string[] };
+}
+
 export interface RuntimeInstallInfo {
   status: string;
   version?: string;

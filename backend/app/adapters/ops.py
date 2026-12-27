@@ -13,10 +13,14 @@ import asyncio
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+from sqlalchemy import select
+
 from app.adapters.base import CapabilityProfile, JobCancelled, JobHandle
-from app.db.models import Asset, AssetVersion, BackupRun, Project, new_id, utcnow
+from app.db.models import (Asset, AssetFile, AssetVersion, BackupRun,
+                           MediaProxy, Project, new_id, utcnow)
 from app.domain import backup as backup_mod
 from app.domain import backup_dest
+from app.domain import proxy as proxy_mod
 
 
 def _is_bridge_tmp(src: Path) -> bool:
@@ -404,6 +408,408 @@ class AssetWaveformAdapter(_OpsBase):
                        "levels": len(levels_manifest),
                        "finest_spb": levels_manifest[0]["spb"]
                        if levels_manifest else None}}}
+
+
+class AssetProxyAdapter(_OpsBase):
+    profile = CapabilityProfile(
+        adapter_id="ops.asset.proxy",
+        display_name="Generate source proxy",
+        adapter_kind="local",
+        tasks=("proxy",),
+        supports={},
+        limits={},
+        requires_cloud=False,
+        cost_model="free",
+        notes="P-3 — bounded local FFmpeg re-encode of one asset version "
+              "into an H.264/MP4 proxy for interactive preview. Derived, "
+              "regenerable media in CAS — never a project asset, never "
+              "referenced by exports or backups' file payloads.",
+    )
+
+    async def validate(self, request):
+        if not request.get("asset_id"):
+            return ["asset_id is required"]
+        if request.get("profile") not in proxy_mod.PROFILES:
+            return ["profile must be one of "
+                    + ", ".join(sorted(proxy_mod.PROFILES))]
+        return []
+
+    # --- helpers -------------------------------------------------
+
+    def _mark_row(self, project_id: str, request: dict, status: str,
+                  reason: str) -> None:
+        with self._sf() as session:
+            row = proxy_mod.lookup(
+                session, project_id,
+                request["fingerprint"], request["source_sha256"])
+            if row is not None:
+                row.status = status
+                row.error = reason[:400]
+                session.commit()
+
+    def _fail_row(self, project_id: str, request: dict,
+                  reason: str) -> None:
+        self._mark_row(project_id, request, "failed", reason)
+
+    # --- the job --------------------------------------------------
+
+    async def run(self, handle: JobHandle) -> AsyncIterator[dict[str, Any]]:
+        from app.domain.media import binaries, engine, supervise
+        req = handle.request
+        asset_id = req["asset_id"]
+        profile_name = req["profile"]
+        fp = req["fingerprint"]
+        contract = req["contract"]
+        work = Path(handle.work_dir)
+        work.mkdir(parents=True, exist_ok=True)
+
+        yield {"progress": 0.02, "message": "Resolving source"}
+        await asyncio.sleep(0)
+        handle.check_cancel()
+
+        with self._sf() as session:
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.project_id != handle.project_id:
+                raise ValueError("asset not found in this project")
+            if asset.kind != "video":
+                raise ValueError(
+                    f"proxies need a video asset — '{asset.name}' is "
+                    f"kind '{asset.kind}'")
+            ver = session.get(AssetVersion, req["source_version_id"]) \
+                or session.get(AssetVersion, asset.current_version_id)
+            if ver is None:
+                raise ValueError("asset has no current version")
+            if req.get("source_sha256") and \
+                    ver.sha256 != req["source_sha256"]:
+                raise ValueError(
+                    "source version changed since commit — the "
+                    "approved proxy bound different bytes; re-run "
+                    "asset.proxy.generate")
+            probe = (ver.media_json or {}).get("probe") or {}
+            if not probe.get("ok"):
+                # A relink can refresh bytes without refreshing the
+                # stored probe — measure live before refusing.
+                src_path_probe = self._storage.asset_path(session, asset)
+                if src_path_probe and src_path_probe.exists():
+                    probe = await asyncio.to_thread(
+                        engine.probe, src_path_probe,
+                        cancel=handle.cancel_event)
+            reasons = proxy_mod.admission(probe)
+            if reasons:
+                raise ValueError("; ".join(reasons))
+            path = self._storage.asset_path(session, asset)
+            if path is None or not path.exists():
+                raise ValueError("source bytes missing on disk")
+            project = session.get(Project, handle.project_id)
+            loc = self._storage.get_location(
+                session,
+                project.storage_location_id if project else None)
+            if loc is None:
+                raise ValueError("no storage location configured")
+
+        # Verified reuse — a ready row for this exact fingerprint (any
+        # project) means the CAS blob is already the deterministic
+        # product. Checked BEFORE the upsert marks anything generating:
+        # the same project's own ready row is the common dedup hit.
+        # Never re-encode (Pkg E); explicit regenerate skips this.
+        if not req.get("regenerate"):
+            with self._sf() as session:
+                shared = proxy_mod.ready_for_fingerprint(session, fp)
+                if shared is not None and \
+                        proxy_mod.verify_blob(
+                            session, self._storage,
+                            shared.proxy_sha256) == "ok":
+                    af = session.get(AssetFile, shared.proxy_sha256)
+                    row = proxy_mod.lookup(
+                        session, handle.project_id, fp,
+                        req["source_sha256"])
+                    if row is None:
+                        row = MediaProxy(
+                            id=new_id(), project_id=handle.project_id,
+                            source_asset_id=asset_id,
+                            source_version_id=req.get("source_version_id"),
+                            source_sha256=req["source_sha256"],
+                            profile=profile_name, fingerprint=fp,
+                            contract_json=contract)
+                        session.add(row)
+                    row.proxy_sha256 = shared.proxy_sha256
+                    row.byte_size = af.byte_size if af else 0
+                    row.media_json = dict(shared.media_json or {})
+                    row.status = "ready"
+                    row.error = None
+                    row.job_id = handle.job_id
+                    row_id = row.id
+                    session.commit()
+                    yield {"done": True, "output": {
+                        "no_asset": True,
+                        "result": {"proxy_id": row_id, "reused": True,
+                                   "sha256": shared.proxy_sha256}}}
+                    return
+
+        try:
+            with self._sf() as session:
+                # upsert this project's lifecycle row (status=generating)
+                row = proxy_mod.lookup(
+                    session, handle.project_id, fp, req["source_sha256"])
+                if row is None:
+                    row = MediaProxy(
+                        id=new_id(), project_id=handle.project_id,
+                        source_asset_id=asset_id,
+                        source_version_id=req.get("source_version_id"),
+                        source_sha256=req["source_sha256"],
+                        profile=profile_name,
+                        fingerprint=fp, contract_json=contract,
+                        status="generating", job_id=handle.job_id)
+                    session.add(row)
+                else:
+                    row.status = "generating"
+                    row.error = None
+                    row.job_id = handle.job_id
+                row_id = row.id
+                session.commit()
+                # Preflight: quota headroom — evict LRU if needed.
+                needed = max(16 << 20,
+                             int(asset.byte_size or 0) // 4)
+                quota = proxy_mod.project_quota(session, project)
+                used = proxy_mod.aggregate_bytes(session, project.id)
+                if needed > proxy_mod.MAX_PROXY_JOB_BYTES:
+                    raise ValueError(
+                        f"estimated proxy size {needed} exceeds the "
+                        f"{proxy_mod.MAX_PROXY_JOB_BYTES}-byte job bound")
+                if used + needed > quota:
+                    proxy_mod.evict_lru(
+                        session, self._storage, project.id,
+                        used + needed - quota)
+                    session.commit()
+                    used = proxy_mod.aggregate_bytes(session, project.id)
+                    if used + needed > quota:
+                        raise ValueError(
+                            f"proxy storage quota exhausted "
+                            f"({used + needed} > {quota} bytes) — delete "
+                            "or evict existing proxies")
+                # Free-space preflight with a conservative reservation.
+                import shutil as _sh
+                free = _sh.disk_usage(
+                    self._storage.root_for(loc)).free
+                if free < needed + proxy_mod.RESERVE_BYTES:
+                    raise ValueError(
+                        "insufficient free space for proxy generation "
+                        f"({free} free < "
+                        f"{needed + proxy_mod.RESERVE_BYTES} required)")
+
+            yield {"progress": 0.05, "message": "Encoding proxy"}
+            await asyncio.sleep(0)
+            handle.check_cancel()
+
+            ff = binaries.ffmpeg()
+            if ff is None:
+                raise ValueError(
+                    "ffmpeg unavailable — cannot generate proxy")
+            tmp = work / f"{handle.job_id}.proxy.mp4"
+            prog_file = work / f"{handle.job_id}.progress"
+            argv = proxy_mod.build_argv(ff["path"], path, tmp, contract)
+            argv += ["-progress", str(prog_file), "-nostats"]
+            dur_s = float(probe.get("duration_s") or 0)
+
+            def _encode():
+                return supervise.run(
+                    argv, timeout_s=max(600.0, dur_s * 2),
+                    cancel=handle.cancel_event)
+
+            task = asyncio.ensure_future(asyncio.to_thread(_encode))
+            while not task.done():
+                handle.check_cancel()
+                frac = _read_ffmpeg_progress(prog_file, dur_s)
+                yield {"progress": 0.05 + 0.7 * frac,
+                       "message": f"Encoding proxy ({int(frac * 100)}%)"}
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), 1.5)
+                except asyncio.TimeoutError:
+                    pass
+            r = task.result()
+            if r["cancelled"]:
+                tmp.unlink(missing_ok=True)
+                prog_file.unlink(missing_ok=True)
+                handle.check_cancel()  # converts to JobCancelled
+                raise ValueError("proxy encode cancelled")
+            if r["timed_out"]:
+                tmp.unlink(missing_ok=True)
+                raise ValueError("proxy encode timed out")
+            if r["exit"] != 0:
+                tail = (r["output_tail"] or "").strip()[-300:]
+                tmp.unlink(missing_ok=True)
+                raise ValueError(
+                    f"proxy encode failed (exit {r['exit']}): {tail}")
+            prog_file.unlink(missing_ok=True)
+
+            yield {"progress": 0.8, "message": "Validating proxy"}
+            await asyncio.sleep(0)
+            handle.check_cancel()
+
+            problems = await asyncio.to_thread(
+                _validate_proxy_bytes, tmp, contract, probe, path,
+                handle.cancel_event)
+            if problems:
+                tmp.unlink(missing_ok=True)
+                raise ValueError("; ".join(problems))
+            size = tmp.stat().st_size
+            if size > proxy_mod.MAX_PROXY_JOB_BYTES:
+                tmp.unlink(missing_ok=True)
+                raise ValueError(
+                    f"proxy {size} bytes exceeds the "
+                    f"{proxy_mod.MAX_PROXY_JOB_BYTES}-byte bound")
+
+            yield {"progress": 0.9, "message": "Publishing proxy"}
+            await asyncio.sleep(0)
+            pmeta = await asyncio.to_thread(engine.probe, tmp)
+            with self._sf() as session:
+                af = self._storage.ingest(
+                    session, tmp, location=loc,
+                    cancel_check=handle.check_cancel)
+                row = session.get(MediaProxy, row_id)
+                row.proxy_sha256 = af.sha256
+                row.byte_size = af.byte_size
+                row.media_json = pmeta
+                row.status = "ready"
+                row.error = None
+                session.commit()
+                # Aggregate cap — evict LRU AFTER the new proxy lands
+                # (never the row we just published; oldest first).
+                used = proxy_mod.aggregate_bytes(
+                    session, handle.project_id)
+                quota = proxy_mod.project_quota(
+                    session, session.get(Project, handle.project_id))
+                if used > quota:
+                    rows = session.execute(
+                        select(MediaProxy).where(
+                            MediaProxy.project_id == handle.project_id,
+                            MediaProxy.status == "ready",
+                            MediaProxy.id != row.id)).scalars().all()
+                    over = used - quota
+                    rows.sort(
+                        key=lambda r2: (r2.last_used_at or r2.created_at))
+                    for old in rows:
+                        if over <= 0:
+                            break
+                        over -= old.byte_size or 0
+                        proxy_mod.delete_row(session, self._storage, old)
+                    session.commit()
+        except JobCancelled:
+            # Cancelled generation is not a failed artifact — 'stale'
+            # says nothing trustworthy was produced.
+            self._mark_row(handle.project_id, req, "stale", "cancelled")
+            raise
+        except Exception as exc:
+            self._fail_row(handle.project_id, req, str(exc))
+            raise
+
+        yield {"done": True, "output": {
+            "no_asset": True,
+            "result": {"proxy_id": row_id, "reused": False,
+                       "sha256": af.sha256, "byte_size": af.byte_size,
+                       "width": contract["target_w"],
+                       "height": contract["target_h"],
+                       "profile": profile_name,
+                       "fingerprint": fp}}}
+
+
+def _read_ffmpeg_progress(prog_file: Path, dur_s: float) -> float:
+    """Parse the newest out_time line of `ffmpeg -progress` output."""
+    try:
+        text = prog_file.read_text()
+    except OSError:
+        return 0.0
+    out_us = 0
+    for line in text.splitlines():
+        if line.startswith("out_time_us="):
+            try:
+                out_us = max(out_us, int(line.split("=", 1)[1]))
+            except ValueError:
+                pass
+        elif line.startswith("out_time_ms="):
+            try:
+                out_us = max(out_us, int(line.split("=", 1)[1]))
+            except ValueError:
+                pass
+    if dur_s <= 0:
+        return 0.0
+    return min(1.0, out_us / 1e6 / dur_s)
+
+
+def _validate_proxy_bytes(tmp: Path, contract: dict, src_probe: dict,
+                          src_path: Path, cancel) -> list[str]:
+    """Actual-output validation before publication (Pkg B): probe +
+    full decode + frame count + temporal identity vs the source."""
+    from app.domain.media import engine
+    problems: list[str] = []
+    p = engine.probe(tmp, cancel=cancel)
+    if not p.get("ok"):
+        return [f"proxy probe failed — {p.get('reason')}"]
+    if p.get("codec") != "h264":
+        problems.append(f"proxy codec {p.get('codec')!r} != h264")
+    if (p.get("width"), p.get("height")) != (
+            contract["target_w"], contract["target_h"]):
+        problems.append(
+            f"proxy dims {p.get('width')}×{p.get('height')} != "
+            f"contract {contract['target_w']}×{contract['target_h']}")
+    if p.get("vfr"):
+        problems.append("proxy reports VFR — passthrough must preserve "
+                        "the source cadence")
+    sfps = float(src_probe.get("fps") or 0)
+    pfps = float(p.get("fps") or 0)
+    if sfps and abs(pfps - sfps) > 0.001:
+        problems.append(f"proxy fps {pfps} != source {sfps}")
+    sdur = float(src_probe.get("duration_s") or 0)
+    if sdur:
+        tol = max(0.05, 1.5 / max(sfps, 1.0))
+        if abs(float(p.get("duration_s") or 0) - sdur) > tol:
+            problems.append(
+                f"proxy duration {p.get('duration_s')}s outside "
+                f"source {sdur}±{tol:.3f}s")
+    # Frame identity — the passthrough contract is 1:1 frames.
+    want = int(src_probe.get("frames") or 0)
+    got = int(p.get("frames") or 0)
+    if want and got and got != want:
+        problems.append(f"proxy frame count {got} != source {want}")
+    d = engine.decode_check(tmp, cancel=cancel)
+    if not d.get("ok"):
+        problems.append(f"proxy does not decode — {d.get('reason')}")
+        return problems
+    fc = engine.count_decoded_frames(tmp, cancel=cancel)
+    if fc.get("ok") and want and fc["frames"] != want:
+        problems.append(
+            f"proxy decoded frames {fc['frames']} != source {want}")
+    # First presented timestamp must match — pts passthrough evidence.
+    t0s = _first_pts(engine, src_path, cancel)
+    t0p = _first_pts(engine, tmp, cancel)
+    if t0s is not None and t0p is not None and abs(t0s - t0p) > 1e-3:
+        problems.append(
+            f"proxy first pts {t0p} != source {t0s} — timestamp "
+            "mapping broken")
+    return problems
+
+
+def _first_pts(engine, path: Path, cancel) -> float | None:
+    """First video frame's pts_time via a bounded ffprobe interval."""
+    from app.domain.media import binaries, supervise
+    tool = binaries.ffprobe()
+    if tool is None:
+        return None
+    r = supervise.run(
+        [tool["path"], "-v", "error", "-select_streams", "v:0",
+         "-read_intervals", "%+#1",
+         "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(path)],
+        timeout_s=30.0, cancel=cancel)
+    if r["exit"] != 0:
+        return None
+    for tok in (r["output_tail"] or "").strip().split():
+        # csv=p=0 emits bare values, but a frame carrying extra fields
+        # can arrive as '0.000000,' — take the first field.
+        try:
+            return float(tok.split(",")[0])
+        except ValueError:
+            continue
+    return None
 
 
 class BackupExportAdapter(_OpsBase):
