@@ -26,6 +26,7 @@ import { AnimGraph } from "./AnimGraph";
 import { GraphKeyPanel } from "./GraphKeyPanel";
 import { AnimOpsPanel } from "./AnimOpsPanel";
 import { PresetLibrary } from "./PresetLibrary";
+import { SpatialPanel } from "./SpatialPanel";
 import { TransformInspector } from "./TransformInspector";
 import { PreviewPlayer } from "../preview/PreviewPlayer";
 
@@ -591,6 +592,8 @@ export function AnimationPage() {
                 busy={busy} batchMode={batchMode}
                 edit={edit} stage={stage} setConfirm={setConfirm}
                 onOpenProfessional={() => setTab("timeline")}
+                onChanged={() => Promise.all([refreshList(),
+                  refreshDetail(), refreshProject()])}
               />
             )}
 
@@ -689,7 +692,8 @@ export function AnimationPage() {
 
 function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
   selKeys, onSelectKeys, onPlayhead, onIssue, proposedOps,
-  busy, batchMode, edit, stage, setConfirm, onOpenProfessional }: {
+  busy, batchMode, edit, stage, setConfirm, onOpenProfessional,
+  onChanged }: {
   clip: TimelineClip; detail: TimelineDetail; clipLocal: number;
   evaluated: { values: Record<string, number>; unresolved: string[] };
   selKey: { channelId: string; keyId: string } | null;
@@ -703,6 +707,7 @@ function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
   stage: (ops: AnimOp[]) => Promise<void>;
   setConfirm: (c: { title: string; body: string; run: () => void } | null) => void;
   onOpenProfessional: () => void;
+  onChanged: () => Promise<unknown>;
 }) {
   const channels = clip.animation?.channels ?? [];
   const byParam = new Map(channels.map((ch) => [ch.param, ch]));
@@ -811,6 +816,12 @@ function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
           preview → approval → commit path. */}
       <PresetLibrary clip={clip}
         clipLocal={clipLocal} busy={busy} stage={stage} />
+
+      {/* AVEP-3-I1 — canonical spatial motion: bounded governed
+          path/binding controls + honest enabled-refusal status. The
+          graphical editor remains AVEP-3-I2. */}
+      <SpatialPanel clip={clip} detail={detail} clipLocal={clipLocal}
+        busy={busy} onChanged={onChanged} />
 
       {selChan && selKeyData && (
         <GraphKeyPanel clip={clip} detail={detail}

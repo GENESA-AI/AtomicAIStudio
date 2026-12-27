@@ -53,6 +53,8 @@ from app.db.models import (
     ScreenplayScene,
     Shot,
     ShotCharacter,
+    SpatialBinding,
+    SpatialPath,
     Timeline,
     TimelineClip,
     TimelineCrossfade,
@@ -71,9 +73,12 @@ from app.domain.storage import iter_chunks
 # anim_channels (I2 — per-clip animation state round-trips). v9 adds
 # anim_presets (I4 — project-scoped user preset definitions
 # round-trip; shared presets are global, never packaged; built-ins
-# are a code registry, never rows).
+# are a code registry, never rows). v10 adds spatial_paths +
+# spatial_bindings (AVEP-3-I1 — authoritative spatial path geometry
+# and per-clip motion bindings round-trip with identity remapping;
+# spatial data is never silently omitted from packages).
 # Older packages still import — missing sections restore as empty.
-FORMAT_VERSION = 9
+FORMAT_VERSION = 10
 # Iteration order is the restore order — dependencies come first
 # (assets are restored separately BEFORE this loop because
 # shots.thumbnail_asset_id and entity_assets.asset_id point at them).
@@ -110,6 +115,12 @@ ENTITY_TABLES = {
     # I2 — clip animation channels bind their clip (restored above);
     # keyframe state is opaque JSON on the row and rides untouched.
     "anim_channels": AnimChannel,
+    # AVEP-3-I1 — spatial paths are project entities (restore before
+    # the bindings that reference them via the RESTRICT path_id FK);
+    # bindings bind their clip (restored above) + their path. Both
+    # remap ids like every other packaged row.
+    "spatial_paths": SpatialPath,
+    "spatial_bindings": SpatialBinding,
     # I4 — project-scoped preset definitions. The template is opaque
     # validated JSON; provenance clip/entity refs are historical
     # attribution, not live FKs. Shared presets (project_id NULL) are

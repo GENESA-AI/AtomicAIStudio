@@ -50,6 +50,14 @@ export async function listReferenceSets(
   return apiFetch(`/api/projects/${projectId}/reference-sets${q}`);
 }
 
+/** AVEP-3-I1 — the project's spatial path library (spatialpath/v1
+ * rows). Mutations go through the governed spatial.path.* commands. */
+export async function listSpatialPaths(
+  projectId: string,
+): Promise<import("./types").SpatialPathRow[]> {
+  return apiFetch(`/api/projects/${projectId}/spatial-paths`);
+}
+
 /** B-3c — backend-authoritative LoRA resolution preview. Read-only:
  * nothing is queued, written, staged, or executed; the result is
  * advisory and a real generation re-validates against current state. */

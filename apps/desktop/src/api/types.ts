@@ -320,6 +320,8 @@ export interface CommandProposal {
    * runs. Provisional (generated) identities are marked, never
    * fabricated. */
   resolved_anim?: { operations: AnimEffect[]; clips: string[] } | null;
+  /** AVEP-3-I1 — staged spatial binding effects the approval shows. */
+  resolved_spatial?: { operations: SpatialEffect[] } | null;
   /** A4 — clip.* commands: the motion clip's generation-relevant
    * state the approval pins as expected_clip at commit. */
   resolved_clip?: Record<string, unknown> | null;
@@ -1677,6 +1679,10 @@ export interface TimelineClip {
    * {version, channels:[{id, param, time_domain, enabled, static_value,
    * origin_tl_frames, keys:[{id, frame, value, interp, curve?}]}]}. */
   animation?: ClipAnimState | null;
+  /** AVEP-3-I1 — persisted spatial binding state
+   * ({version, binding|null}); an enabled committed binding is honest
+   * refusal state for preview/export. */
+  spatial?: ClipSpatialState | null;
   shot_id: string | null;
   scene_id: string | null;
   created_at: string;
@@ -1709,6 +1715,60 @@ export interface AnimChannelRow {
 export interface ClipAnimState {
   version: number;
   channels: AnimChannelRow[];
+}
+
+/** AVEP-3-I1 — spatialpath/v1 geometry document (project-owned
+ * reusable path; the authoritative parse/validation is
+ * backend/app/domain/spatial.py). */
+export interface SpatialPathGeometry {
+  version: number;
+  closed: boolean;
+  nodes: { id: string; x: number; y: number }[];
+  segments: { id: string; kind: "linear" | "cubic";
+              c1?: { x: number; y: number };
+              c2?: { x: number; y: number } }[];
+}
+
+/** AVEP-3-I1 — one spatial path library row (GET /spatial-paths). */
+export interface SpatialPathRow {
+  id: string;
+  name: string;
+  contract: string;
+  closed: boolean;
+  geometry: SpatialPathGeometry;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** AVEP-3-I1 — spatialbind/v1 per-clip binding state as persisted on
+ * spatial_bindings rows (clip-local/source_content time domains are
+ * operational; composition/normalized are representation-reserved and
+ * contribute their static progress only). */
+export interface SpatialBindingRow {
+  version: number;
+  id: string;
+  clip_id: string;
+  path_id: string;
+  enabled: boolean;
+  /** "parametric" | "distance" */
+  mode: string;
+  /** "forward" | "reverse" */
+  direction: string;
+  /** "none" | "tangent" */
+  orientation: string;
+  orientation_offset_deg: number;
+  time_domain: string;
+  /** Coordinate carry — displayed clip-local = stored + origin. */
+  origin_tl_frames: number;
+  static_progress: number | null;
+  keys: AnimKeyframe[];
+  revision: number;
+}
+
+export interface ClipSpatialState {
+  version: number;
+  binding: SpatialBindingRow | null;
 }
 
 /** I3 — one staged animation operation's preview effect (resolved_anim
@@ -1753,6 +1813,28 @@ export interface AnimEffect {
   direction?: string;
   disclosures?: string[];
   replace?: boolean;
+}
+
+/** AVEP-3-I1 — one staged spatial binding effect
+ * (resolved_spatial.operations[]). */
+export interface SpatialEffect {
+  op: string;
+  clip_id: string;
+  path_id?: string;
+  binding_id?: string;
+  action?: string;
+  enabled?: boolean;
+  key_id?: string | null;
+  resolved_frame?: number;
+  resolved_frame_domain?: string;
+  displaced_key_id?: string | null;
+  provisional_key?: boolean;
+  destructive?: boolean;
+  removed_keyframes?: number;
+  affected_keys?: number;
+  before?: unknown;
+  after?: unknown;
+  note?: string;
 }
 
 /** AVEP-2-I4 — one library definition (built-in registry entry or a

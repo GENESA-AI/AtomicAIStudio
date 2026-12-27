@@ -21,6 +21,7 @@ import { AudioPreviewEngine, renderPlanOffline } from "./audioPreview";
 import type { PreviewState } from "./audioPreview";
 import { buildPreviewPlan } from "./previewPlan";
 import { PreviewPlayer } from "./preview/PreviewPlayer";
+import { SpatialBadge } from "./anim/SpatialPanel";
 
 /** N1-B — multitrack timeline editor: lanes with track controls,
  * ruler + playhead, zoom/scroll, and pixel-exact drag placement.
@@ -1837,6 +1838,11 @@ function ClipInspector({ clip, tl, track, lane, active, busy, ripple, onClose, o
           : ` trims ${clip.in_frame}–${clip.out_frame} of`
             + ` ${clip.src_frames} @ ${clip.src_fps_num}/`
             + `${clip.src_fps_den} fps`}
+      </p>
+      {/* AVEP-3-I1 — shared binding status on the professional surface
+          (controls live on the Animation workspace). */}
+      <p className="mt-1 text-[11px]">
+        <SpatialBadge clip={clip} />
       </p>
       {!locked && (
         <div className="mt-2 flex flex-wrap items-end gap-2 text-[10px]">

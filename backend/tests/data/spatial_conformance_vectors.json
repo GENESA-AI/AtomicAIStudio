@@ -1,0 +1,1928 @@
+{
+ "version": "spatialvec/v1",
+ "note": "Shared AVEP-3-I1 backend/frontend spatial-motion conformance vectors. Expected values are produced by independent reference methods (de Casteljau, fixed Gauss-Legendre quadrature, bisection inversion, finite-difference tangents, direct progress interp) \u2014 not by either implementation under test.",
+ "declared_tolerances": {
+  "position_abs": 1e-06,
+  "position_rel": 1e-09,
+  "arc_abs": 1e-09,
+  "arc_rel": 1e-09,
+  "inversion_abs": 1e-09,
+  "angular_deg_abs": 1e-06,
+  "progress_abs": 1e-09
+ },
+ "reference_methods": {
+  "point": "de-casteljau-ladder",
+  "length": "gauss-legendre-16x256-uniform",
+  "inversion": "bisect-200-on-gl-arc",
+  "tangent": "4point-central-fd-h1e-4",
+  "progress": "direct-hold-linear-smoothstep"
+ },
+ "paths": {
+  "line": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 300.0,
+     "y": 40.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    }
+   ]
+  },
+  "poly": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 30.0,
+     "y": 0.0
+    },
+    {
+     "id": "n3",
+     "x": 30.0,
+     "y": 80.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    },
+    {
+     "id": "s2",
+     "kind": "linear"
+    }
+   ]
+  },
+  "bump": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 300.0,
+     "y": 0.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "cubic",
+     "c1": {
+      "x": 0.0,
+      "y": 200.0
+     },
+     "c2": {
+      "x": 300.0,
+      "y": 200.0
+     }
+    }
+   ]
+  },
+  "hook": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 10.0,
+     "y": 10.0
+    },
+    {
+     "id": "n2",
+     "x": 320.0,
+     "y": 120.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "cubic",
+     "c1": {
+      "x": 80.0,
+      "y": 160.0
+     },
+     "c2": {
+      "x": 240.0,
+      "y": -60.0
+     }
+    }
+   ]
+  },
+  "mixed": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 100.0,
+     "y": 0.0
+    },
+    {
+     "id": "n3",
+     "x": 100.0,
+     "y": 100.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    },
+    {
+     "id": "s2",
+     "kind": "cubic",
+     "c1": {
+      "x": 180.0,
+      "y": 20.0
+     },
+     "c2": {
+      "x": 40.0,
+      "y": 80.0
+     }
+    }
+   ]
+  },
+  "square": {
+   "version": 1,
+   "closed": true,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 100.0,
+     "y": 0.0
+    },
+    {
+     "id": "n3",
+     "x": 100.0,
+     "y": 100.0
+    },
+    {
+     "id": "n4",
+     "x": 0.0,
+     "y": 100.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    },
+    {
+     "id": "s2",
+     "kind": "linear"
+    },
+    {
+     "id": "s3",
+     "kind": "linear"
+    },
+    {
+     "id": "s4",
+     "kind": "linear"
+    }
+   ]
+  },
+  "degen": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n2",
+     "x": 0.0,
+     "y": 0.0
+    },
+    {
+     "id": "n3",
+     "x": 60.0,
+     "y": 0.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    },
+    {
+     "id": "s2",
+     "kind": "linear"
+    }
+   ]
+  },
+  "dot": {
+   "version": 1,
+   "closed": false,
+   "nodes": [
+    {
+     "id": "n1",
+     "x": 50.0,
+     "y": 50.0
+    },
+    {
+     "id": "n2",
+     "x": 50.0,
+     "y": 50.0
+    }
+   ],
+   "segments": [
+    {
+     "id": "s1",
+     "kind": "linear"
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "len_line",
+   "kind": "length",
+   "path": "line",
+   "expected": 302.65491900842943
+  },
+  {
+   "name": "len_poly",
+   "kind": "length",
+   "path": "poly",
+   "expected": 109.99999999999707
+  },
+  {
+   "name": "len_bump",
+   "kind": "length",
+   "path": "bump",
+   "expected": 475.7472988962512
+  },
+  {
+   "name": "len_hook",
+   "kind": "length",
+   "path": "hook",
+   "expected": 369.8837936429102
+  },
+  {
+   "name": "len_mixed",
+   "kind": "length",
+   "path": "mixed",
+   "expected": 236.10292724712724
+  },
+  {
+   "name": "len_square",
+   "kind": "length",
+   "path": "square",
+   "expected": 399.9999999999996
+  },
+  {
+   "name": "len_degen",
+   "kind": "length",
+   "path": "degen",
+   "expected": 59.99999999999987
+  },
+  {
+   "name": "len_dot",
+   "kind": "length",
+   "path": "dot",
+   "expected": 0.0
+  },
+  {
+   "name": "pt_line_parametric_0.0",
+   "kind": "point",
+   "path": "line",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_line_distance_0.0",
+   "kind": "point",
+   "path": "line",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_line_parametric_0.25",
+   "kind": "point",
+   "path": "line",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    75.0,
+    10.0
+   ]
+  },
+  {
+   "name": "pt_line_distance_0.25",
+   "kind": "point",
+   "path": "line",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    75.0,
+    10.0
+   ]
+  },
+  {
+   "name": "pt_line_parametric_0.5",
+   "kind": "point",
+   "path": "line",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    150.0,
+    20.0
+   ]
+  },
+  {
+   "name": "pt_line_distance_0.5",
+   "kind": "point",
+   "path": "line",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    150.0,
+    20.0
+   ]
+  },
+  {
+   "name": "pt_line_parametric_0.75",
+   "kind": "point",
+   "path": "line",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    225.0,
+    30.0
+   ]
+  },
+  {
+   "name": "pt_line_distance_0.75",
+   "kind": "point",
+   "path": "line",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    224.99999999999787,
+    29.999999999999716
+   ]
+  },
+  {
+   "name": "pt_line_parametric_0.99",
+   "kind": "point",
+   "path": "line",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    297.0,
+    39.6
+   ]
+  },
+  {
+   "name": "pt_line_distance_0.99",
+   "kind": "point",
+   "path": "line",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    296.99999999999204,
+    39.59999999999894
+   ]
+  },
+  {
+   "name": "pt_line_parametric_1.0",
+   "kind": "point",
+   "path": "line",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    300.0,
+    40.0
+   ]
+  },
+  {
+   "name": "pt_line_distance_1.0",
+   "kind": "point",
+   "path": "line",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    300.0,
+    40.0
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_0.0",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_poly_distance_0.0",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_0.25",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    15.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_poly_distance_0.25",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    27.499999999998863,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_0.5",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    30.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_poly_distance_0.5",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    30.0,
+    24.999999999998863
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_0.75",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    30.0,
+    40.0
+   ]
+  },
+  {
+   "name": "pt_poly_distance_0.75",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    30.0,
+    52.499999999997726
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_0.99",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    30.0,
+    78.4
+   ]
+  },
+  {
+   "name": "pt_poly_distance_0.99",
+   "kind": "point",
+   "path": "poly",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    30.0,
+    78.89999999999645
+   ]
+  },
+  {
+   "name": "pt_poly_parametric_1.0",
+   "kind": "point",
+   "path": "poly",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    30.0,
+    80.0
+   ]
+  },
+  {
+   "name": "pt_poly_distance_1.0",
+   "kind": "point",
+   "path": "poly",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    30.0,
+    80.0
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_0.0",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_bump_distance_0.0",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_0.25",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    46.875,
+    112.5
+   ]
+  },
+  {
+   "name": "pt_bump_distance_0.25",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    41.924704280903754,
+    107.873774078765
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_0.5",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    150.0,
+    150.0
+   ]
+  },
+  {
+   "name": "pt_bump_distance_0.5",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    150.0,
+    150.0
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_0.75",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    253.125,
+    112.5
+   ]
+  },
+  {
+   "name": "pt_bump_distance_0.75",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    258.0752957190963,
+    107.873774078765
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_0.99",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    299.91060000000004,
+    5.939999999999998
+   ]
+  },
+  {
+   "name": "pt_bump_distance_0.99",
+   "kind": "point",
+   "path": "bump",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    299.94281811534137,
+    4.757013552328544
+   ]
+  },
+  {
+   "name": "pt_bump_parametric_1.0",
+   "kind": "point",
+   "path": "bump",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    300.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_bump_distance_1.0",
+   "kind": "point",
+   "path": "bump",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    300.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_0.0",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    10.0,
+    10.0
+   ]
+  },
+  {
+   "name": "pt_hook_distance_0.0",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    10.0,
+    10.0
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_0.25",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    76.71875,
+    65.15625
+   ]
+  },
+  {
+   "name": "pt_hook_distance_0.25",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    78.35761737517623,
+    65.34744067839516
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_0.5",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    161.25,
+    53.75
+   ]
+  },
+  {
+   "name": "pt_hook_distance_0.5",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    169.4005613352792,
+    51.877326852578385
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_0.75",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    247.65625,
+    47.96875
+   ]
+  },
+  {
+   "name": "pt_hook_distance_0.75",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    260.30146933810005,
+    52.26453201320275
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_0.99",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    317.57617,
+    114.71923000000001
+   ]
+  },
+  {
+   "name": "pt_hook_distance_0.99",
+   "kind": "point",
+   "path": "hook",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    318.4720795323981,
+    116.63152970959098
+   ]
+  },
+  {
+   "name": "pt_hook_parametric_1.0",
+   "kind": "point",
+   "path": "hook",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    320.0,
+    120.0
+   ]
+  },
+  {
+   "name": "pt_hook_distance_1.0",
+   "kind": "point",
+   "path": "hook",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    320.0,
+    120.0
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_0.0",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_0.0",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_0.25",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    50.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_0.25",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    59.0257318117807,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_0.5",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    100.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_0.5",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    116.7863248154021,
+    6.452054550566638
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_0.75",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    107.5,
+    50.0
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_0.75",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    103.1309173597599,
+    54.962852676494634
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_0.99",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    96.63664,
+    98.75264
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_0.99",
+   "kind": "point",
+   "path": "mixed",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    97.7766521348609,
+    99.20609066290604
+   ]
+  },
+  {
+   "name": "pt_mixed_parametric_1.0",
+   "kind": "point",
+   "path": "mixed",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    100.0,
+    100.0
+   ]
+  },
+  {
+   "name": "pt_mixed_distance_1.0",
+   "kind": "point",
+   "path": "mixed",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    100.0,
+    100.0
+   ]
+  },
+  {
+   "name": "pt_square_parametric_0.0",
+   "kind": "point",
+   "path": "square",
+   "u": 0.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_0.0",
+   "kind": "point",
+   "path": "square",
+   "u": 0.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_square_parametric_0.25",
+   "kind": "point",
+   "path": "square",
+   "u": 0.25,
+   "mode": "parametric",
+   "expected": [
+    100.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_0.25",
+   "kind": "point",
+   "path": "square",
+   "u": 0.25,
+   "mode": "distance",
+   "expected": [
+    99.99999999999983,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_square_parametric_0.5",
+   "kind": "point",
+   "path": "square",
+   "u": 0.5,
+   "mode": "parametric",
+   "expected": [
+    100.0,
+    100.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_0.5",
+   "kind": "point",
+   "path": "square",
+   "u": 0.5,
+   "mode": "distance",
+   "expected": [
+    100.0,
+    99.99999999999983
+   ]
+  },
+  {
+   "name": "pt_square_parametric_0.75",
+   "kind": "point",
+   "path": "square",
+   "u": 0.75,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    100.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_0.75",
+   "kind": "point",
+   "path": "square",
+   "u": 0.75,
+   "mode": "distance",
+   "expected": [
+    1.7053025658242404e-13,
+    100.0
+   ]
+  },
+  {
+   "name": "pt_square_parametric_0.99",
+   "kind": "point",
+   "path": "square",
+   "u": 0.99,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    4.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_0.99",
+   "kind": "point",
+   "path": "square",
+   "u": 0.99,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    4.000000000002046
+   ]
+  },
+  {
+   "name": "pt_square_parametric_1.0",
+   "kind": "point",
+   "path": "square",
+   "u": 1.0,
+   "mode": "parametric",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "pt_square_distance_1.0",
+   "kind": "point",
+   "path": "square",
+   "u": 1.0,
+   "mode": "distance",
+   "expected": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "segpt_bump_0_0.37",
+   "kind": "seg_point",
+   "path": "bump",
+   "seg": 0,
+   "t": 0.37,
+   "expected": [
+    92.8182,
+    139.86
+   ]
+  },
+  {
+   "name": "segpt_hook_0_0.62",
+   "kind": "seg_point",
+   "path": "hook",
+   "seg": 0,
+   "t": 0.62,
+   "expected": [
+    203.47224,
+    45.828559999999996
+   ]
+  },
+  {
+   "name": "segpt_mixed_1_0.45",
+   "kind": "seg_point",
+   "path": "mixed",
+   "seg": 1,
+   "t": 0.45,
+   "expected": [
+    112.6225,
+    44.010000000000005
+   ]
+  },
+  {
+   "name": "segpt_poly_1_0.5",
+   "kind": "seg_point",
+   "path": "poly",
+   "seg": 1,
+   "t": 0.5,
+   "expected": [
+    30.0,
+    40.0
+   ]
+  },
+  {
+   "name": "segpt_square_3_0.5",
+   "kind": "seg_point",
+   "path": "square",
+   "seg": 3,
+   "t": 0.5,
+   "expected": [
+    0.0,
+    50.0
+   ]
+  },
+  {
+   "name": "tan_bump_0_0.15",
+   "kind": "tangent_deg",
+   "path": "bump",
+   "seg": 0,
+   "t": 0.15,
+   "expected": 61.34654701080082
+  },
+  {
+   "name": "tan_bump_0_0.5",
+   "kind": "tangent_deg",
+   "path": "bump",
+   "seg": 0,
+   "t": 0.5,
+   "expected": -6.0312740626319635e-12
+  },
+  {
+   "name": "tan_bump_0_0.85",
+   "kind": "tangent_deg",
+   "path": "bump",
+   "seg": 0,
+   "t": 0.85,
+   "expected": -61.34654701078999
+  },
+  {
+   "name": "tan_hook_0_0.3",
+   "kind": "tangent_deg",
+   "path": "hook",
+   "seg": 0,
+   "t": 0.3,
+   "expected": -1.4228776571921722
+  },
+  {
+   "name": "tan_hook_0_0.7",
+   "kind": "tangent_deg",
+   "path": "hook",
+   "seg": 0,
+   "t": 0.7,
+   "expected": 4.717357381575137
+  },
+  {
+   "name": "tan_mixed_1_0.5",
+   "kind": "tangent_deg",
+   "path": "mixed",
+   "seg": 1,
+   "t": 0.5,
+   "expected": 131.18592516572087
+  },
+  {
+   "name": "tan_square_0_0.5",
+   "kind": "tangent_deg",
+   "path": "square",
+   "seg": 0,
+   "t": 0.5,
+   "expected": 0.0
+  },
+  {
+   "name": "tan_square_2_0.5",
+   "kind": "tangent_deg",
+   "path": "square",
+   "seg": 2,
+   "t": 0.5,
+   "expected": 180.0
+  },
+  {
+   "name": "tan_poly_0_0.5",
+   "kind": "tangent_deg",
+   "path": "poly",
+   "seg": 0,
+   "t": 0.5,
+   "expected": 0.0
+  },
+  {
+   "name": "tan_poly_1_0.5",
+   "kind": "tangent_deg",
+   "path": "poly",
+   "seg": 1,
+   "t": 0.5,
+   "expected": 90.0
+  },
+  {
+   "name": "tan_degen_seg0",
+   "kind": "tangent_deg",
+   "path": "degen",
+   "seg": 0,
+   "t": 0.5,
+   "expected": 0.0
+  },
+  {
+   "name": "tan_dot_allzero",
+   "kind": "tangent_deg",
+   "path": "dot",
+   "seg": 0,
+   "t": 0.5,
+   "expected": 0.0
+  },
+  {
+   "name": "prog_lin_mid",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": 0.5
+  },
+  {
+   "name": "prog_lin_pre",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": -10,
+   "expected": 0.0
+  },
+  {
+   "name": "prog_lin_post",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 500,
+   "expected": 1.0
+  },
+  {
+   "name": "prog_hold_mid",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "hold",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 50,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 25,
+   "expected": 0.0
+  },
+  {
+   "name": "prog_hold_post",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "hold",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 50,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 60,
+   "expected": 1.0
+  },
+  {
+   "name": "prog_ease_mid",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 10,
+      "value": 0.25,
+      "interp": "ease_in_out",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 90,
+      "value": 0.75,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": 0.5
+  },
+  {
+   "name": "prog_ease_q",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 10,
+      "value": 0.25,
+      "interp": "ease_in_out",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 90,
+      "value": 0.75,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 30,
+   "expected": 0.328125
+  },
+  {
+   "name": "prog_static",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": 0.4,
+    "keys": []
+   },
+   "frame": 42,
+   "expected": 0.4
+  },
+  {
+   "name": "prog_static_neg",
+   "kind": "progress_eval",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": 0.4,
+    "keys": []
+   },
+   "frame": -3,
+   "expected": 0.4
+  },
+  {
+   "name": "bind_fwd_param",
+   "kind": "binding_eval",
+   "path": "line",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 150.0,
+    "y": 20.0,
+    "dx": 150.0,
+    "dy": 20.0,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 0,
+    "t": 0.5
+   }
+  },
+  {
+   "name": "bind_rev_param",
+   "kind": "binding_eval",
+   "path": "line",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "reverse",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 150.0,
+    "y": 20.0,
+    "dx": -150.0,
+    "dy": -20.0,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 0,
+    "t": 0.5
+   }
+  },
+  {
+   "name": "bind_fwd_dist_poly",
+   "kind": "binding_eval",
+   "path": "poly",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 30.0,
+    "y": 24.999999999998863,
+    "dx": 30.0,
+    "dy": 24.999999999998863,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 1,
+    "t": 0.3124999999999858
+   }
+  },
+  {
+   "name": "bind_rev_dist_poly",
+   "kind": "binding_eval",
+   "path": "poly",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "reverse",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 30.0,
+    "y": 24.999999999998863,
+    "dx": 0.0,
+    "dy": -55.00000000000114,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 1,
+    "t": 0.3124999999999858
+   }
+  },
+  {
+   "name": "bind_tan_fwd",
+   "kind": "binding_eval",
+   "path": "hook",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "forward",
+    "orientation": "tangent",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 169.4005613352792,
+    "y": 51.877326852578385,
+    "dx": 159.4005613352792,
+    "dy": 41.877326852578385,
+    "tangent_deg": -12.646398885934003,
+    "rotation_delta_deg": -12.646398885934003,
+    "seg": 0,
+    "t": 0.5231053912133774
+   }
+  },
+  {
+   "name": "bind_tan_rev_off",
+   "kind": "binding_eval",
+   "path": "hook",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "reverse",
+    "orientation": "tangent",
+    "orientation_offset_deg": -15.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 50,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 169.4005613352792,
+    "y": 51.877326852578385,
+    "dx": -150.5994386647208,
+    "dy": -68.12267314742161,
+    "tangent_deg": -12.646398885934003,
+    "rotation_delta_deg": 152.353601114066,
+    "seg": 0,
+    "t": 0.5231053912133774
+   }
+  },
+  {
+   "name": "bind_seam_closed",
+   "kind": "binding_eval",
+   "path": "square",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.9,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 10,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 10,
+   "expected": {
+    "progress": 1.0,
+    "u": 1.0,
+    "x": 0.0,
+    "y": 0.0,
+    "dx": 0.0,
+    "dy": 0.0,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 3,
+    "t": 1.0
+   }
+  },
+  {
+   "name": "bind_static_poly",
+   "kind": "binding_eval",
+   "path": "poly",
+   "binding": {
+    "enabled": true,
+    "mode": "distance",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": 0.5,
+    "keys": []
+   },
+   "frame": 7,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 30.0,
+    "y": 24.999999999998863,
+    "dx": 30.0,
+    "dy": 24.999999999998863,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 1,
+    "t": 0.3124999999999858
+   }
+  },
+  {
+   "name": "bind_ease_mixed",
+   "kind": "binding_eval",
+   "path": "mixed",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "ease_in_out",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 80,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 40,
+   "expected": {
+    "progress": 0.5,
+    "u": 0.5,
+    "x": 100.0,
+    "y": 0.0,
+    "dx": 100.0,
+    "dy": 0.0,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 1,
+    "t": 0.0
+   }
+  },
+  {
+   "name": "bind_degen_fwd",
+   "kind": "binding_eval",
+   "path": "degen",
+   "binding": {
+    "enabled": true,
+    "mode": "parametric",
+    "direction": "forward",
+    "orientation": "none",
+    "orientation_offset_deg": 0.0,
+    "time_domain": "clip_local",
+    "static_progress": null,
+    "keys": [
+     {
+      "id": "k0",
+      "frame": 0,
+      "value": 0.0,
+      "interp": "linear",
+      "curve": null
+     },
+     {
+      "id": "k1",
+      "frame": 100,
+      "value": 1.0,
+      "interp": "linear",
+      "curve": null
+     }
+    ]
+   },
+   "frame": 10,
+   "expected": {
+    "progress": 0.1,
+    "u": 0.1,
+    "x": 0.0,
+    "y": 0.0,
+    "dx": 0.0,
+    "dy": 0.0,
+    "tangent_deg": null,
+    "rotation_delta_deg": 0.0,
+    "seg": 0,
+    "t": 0.2
+   }
+  }
+ ]
+}

@@ -3550,10 +3550,15 @@ def get_timeline(timeline_id: str,
     d = {c.name: getattr(tl, c.name) for c in tl.__table__.columns}
     clips = tld.list_clips(db, tl.id)
     # I2 — persisted animation state rides the clip payload.
-    from app.domain import anim_store
+    # AVEP-3-I1 — persisted spatial binding rides alongside
+    # ({version, binding|null}) so every workspace surface sees the
+    # committed state.
+    from app.domain import anim_store, spatial_store
     d["clips"] = [{**{c.name: getattr(cl, c.name)
                       for c in cl.__table__.columns},
-                   "animation": anim_store.clip_anim_state(db, cl.id)}
+                   "animation": anim_store.clip_anim_state(db, cl.id),
+                   "spatial": spatial_store.clip_spatial_state(
+                       db, cl.id)}
                   for cl in clips]
     # N1-A — tracks describe the lanes clips are placed on
     d["tracks"] = tld.list_tracks(db, tl.id)
@@ -3648,6 +3653,30 @@ def get_anim_preset(preset_id: str,
         favs = set(anim_presets._builtin_favorites(project))
         d = {**d, "favorite": d["id"] in favs}
     return d
+
+
+# ---------- spatial paths (AVEP-3-I1) ----------
+
+@api_router.get("/api/projects/{project_id}/spatial-paths")
+def list_spatial_paths(project: Project = Depends(get_project),
+                       db: Session = Depends(get_db)):
+    """The project's spatial path library (spatialpath/v1 rows,
+    bounded deterministic order)."""
+    from app.domain import spatial_store
+    return spatial_store.list_paths(db, project.id)
+
+
+@api_router.get("/api/projects/{project_id}/spatial-paths/{path_id}")
+def get_spatial_path(path_id: str,
+                     project: Project = Depends(get_project),
+                     db: Session = Depends(get_db)):
+    from app.domain import spatial_store
+    try:
+        return spatial_store.path_state(
+            spatial_store._path_row(db, project.id, path_id))
+    except KeyError:
+        raise HTTPException(404, "spatial path not found in this "
+                                "project") from None
 
 
 # ---------- bibles ----------
