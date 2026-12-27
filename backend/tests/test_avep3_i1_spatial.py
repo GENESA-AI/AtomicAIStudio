@@ -756,3 +756,138 @@ def test_e2e_spatial_eval_via_rows(client):
         eff = SS.eval_clip_spatial(s, clip, Fraction(24, 1), 36)
     assert eff is not None and 0.0 < eff["progress"] < 1.0
     assert abs(eff["dx"]) > 0.0 or abs(eff["dy"]) > 0.0
+
+
+def test_progress_carrier_isolation(client):
+    """R03 — the binding's progress channel is binding-scoped state on
+    spatial_bindings, never an anim_channels row: it cannot mutate the
+    actual opacity param, leak into transform resets, preset
+    applications or anim batches, or bypass governed ownership —
+    ``path_progress`` is deliberately NOT an animation.PARAMS member."""
+    from app.domain import animation as A
+    assert "path_progress" not in A.PARAMS  # frozen transform set
+    pid = make_project(client)["id"]
+    tid, cid = _setup(client, pid)
+    _supdate(client, pid, tid, cid, [
+        {"op": "progress.set", "clip_id": cid, "frame": 0,
+         "frame_domain": "clip_local", "value": 0.0,
+         "interp": "linear"},
+        {"op": "progress.set", "clip_id": cid, "frame": 48,
+         "frame_domain": "clip_local", "value": 1.0}])
+    keys0 = _binding(client, pid, tid, cid)["keys"]
+    assert len(keys0) == 2
+    clip0 = next(c for c in _detail(client, pid, tid)["clips"]
+                 if c["id"] == cid)
+    # progress never appears as an animation channel on the clip
+    assert clip0.get("animation") is None or all(
+        "path_progress" != ch["param"]
+        for ch in clip0["animation"]["channels"])
+    # unrelated governed anim ops cannot touch the binding channel:
+    # real opacity animation + transform reset + preset + batch
+    _commit(client, pid, "timeline.anim.set",
+            {"timeline_id": tid, "clip_id": cid, "param": "opacity",
+             "frame": 0, "value": 0.5})
+    _commit(client, pid, "timeline.transform.reset",
+            {"timeline_id": tid, "clip_id": cid,
+             "params": ["pos_x", "pos_y"]})
+    _commit(client, pid, "timeline.anim.batch",
+            {"timeline_id": tid, "operations": [
+                {"op": "anim.preset_apply", "clip_id": cid,
+                 "preset_id": "builtin.fade-in", "at_frame": 48},
+                {"op": "anim.move", "clip_id": cid, "param": "opacity",
+                 "key_id": "nope", "frame": 1}]}, expect=422)  # rolled back
+    _commit(client, pid, "timeline.anim.batch",
+            {"timeline_id": tid, "operations": [
+                {"op": "anim.preset_apply", "clip_id": cid,
+                 "preset_id": "builtin.fade-in", "at_frame": 48}]})
+    clip1 = next(c for c in _detail(client, pid, tid)["clips"]
+                 if c["id"] == cid)
+    # the real opacity channel now carries the preset keys — and still
+    # contains no spatial progress data
+    opacity = next(ch for ch in clip1["animation"]["channels"]
+                   if ch["param"] == "opacity")
+    assert [k["frame"] for k in opacity["keys"]] == [0, 48, 72]
+    # the binding's progress channel is untouched by every op
+    assert _binding(client, pid, tid, cid)["keys"] == keys0
+
+
+def test_clip_move_preserves_binding(client):
+    """R04 — a clip move retimes/relanes without rewriting the binding:
+    same row, same origin_tl_frames, same progress keys."""
+    pid = make_project(client)["id"]
+    tid, cid = _setup(client, pid)
+    _supdate(client, pid, tid, cid, [
+        {"op": "progress.set", "clip_id": cid, "frame": 0,
+         "frame_domain": "clip_local", "value": 0.0},
+        {"op": "progress.set", "clip_id": cid, "frame": 48,
+         "frame_domain": "clip_local", "value": 1.0}])
+    b0 = _binding(client, pid, tid, cid)
+    _commit(client, pid, "timeline.clip.move",
+            {"timeline_id": tid, "clip_id": cid, "start_frames": 200})
+    clip = next(c for c in _detail(client, pid, tid)["clips"]
+                if c["id"] == cid)
+    assert clip["start_frames"] == 200
+    b1 = _binding(client, pid, tid, cid)
+    for f in ("id", "path_id", "enabled", "mode", "direction",
+              "orientation", "time_domain", "origin_tl_frames",
+              "static_progress", "keys"):
+        assert b1[f] == b0[f]
+
+
+def test_migration_downgrade_scope(settings):
+    """R04 — alembic downgrade 0034→0033 drops ONLY the two spatial
+    tables (declared lossy: spatial state cannot be represented in the
+    predecessor schema); pre-existing tables and data survive; re-
+    upgrade restores the spatial schema."""
+    import sqlalchemy as sa
+    from alembic import command as alembic_command
+    from alembic.config import Config
+
+    from app.db.session import create_engine_for
+    from app.main import _alembic_script_location, run_migrations
+
+    run_migrations(settings.db_url)
+    engine = create_engine_for(settings.db_url)
+    before = set(sa.inspect(engine).get_table_names())
+    assert {"spatial_paths", "spatial_bindings"} <= before
+    cfg = Config()
+    cfg.set_main_option("script_location",
+                        str(_alembic_script_location()))
+    cfg.set_main_option("sqlalchemy.url", settings.db_url)
+    alembic_command.downgrade(cfg, "0033_p3")
+    names = set(sa.inspect(engine).get_table_names())
+    assert not ({"spatial_paths", "spatial_bindings"} & names)
+    assert before - {"spatial_paths", "spatial_bindings"} == names
+    alembic_command.upgrade(cfg, "head")
+    assert {"spatial_paths", "spatial_bindings"} <= set(
+        sa.inspect(engine).get_table_names())
+
+
+def test_v9_application_refuses_v10_package(
+        client, dev_ffmpeg, tmp_path, monkeypatch):
+    """R04 — a v9 reader refuses a v10 package honestly (the format
+    gate, not silent spatial-data loss); the current reader accepts
+    v9 packages (forward compatibility is separately covered)."""
+    from app.domain import backup
+    from tests.conftest import wait_for_job
+    from tests.test_c5b_export import _cas_video, _synth
+    src = _synth(dev_ffmpeg, tmp_path / "b.mp4", dur=1.0,
+                 size="32x32", rate=24, audio=False)
+    pid = make_project(client)["id"]
+    t = _tl(client, pid)
+    asset = _cas_video(client, pid, src, "b.mp4")
+    _insert(client, pid, t["id"], asset)
+    cid = _detail(client, pid, t["id"])["clips"][0]["id"]
+    _mkpath(client, pid)
+    _bind(client, pid, t["id"], cid, _path_id(client, pid, "P"))
+    r = _commit(client, pid, "backup.export", {"kind": "backup"})
+    job = wait_for_job(client, pid, r["job_id"], timeout=120)
+    assert job["status"] == "succeeded", job.get("error")
+    pkg = job["result_json"]["package_path"]
+    # simulate the v9 application: FORMAT_VERSION cap at 9 — the
+    # manifest gate refuses synchronously, never silently importing
+    monkeypatch.setattr(backup, "FORMAT_VERSION", 9)
+    r = client.post("/api/packages/import",
+                    json={"package_path": str(pkg)})
+    assert r.status_code == 422
+    assert "format_version 10" in r.text
