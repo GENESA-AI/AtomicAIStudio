@@ -1,7 +1,7 @@
 // C5-E — Model Manager compatibility surface: five-way availability
 // labels, preflight dialog content, validation checks expander, and the
 // explicit benchmark opt-in (never offered for unavailable models).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ModelManagerPage } from "./ModelManagerPage";
 
@@ -160,6 +160,25 @@ function mockApi() {
     return Promise.resolve({});
   });
 }
+
+/* QM-R1 — the suite's async surface (mount-effect fetches plus adopt/
+ * release/local-detect `.then(setState)` chains) queues React work on
+ * the scheduler's macro-task queue. A task still queued when the
+ * file's last test ends fires AFTER happy-dom teardown and React's
+ * passive-effects flush dereferences `window` (react-dom-client:
+ * `schedulerEvent = window.event`) — crashing the run with
+ * "window is not defined" even though every assertion passed.
+ * Deterministic correction: yield the macro-task queue so every
+ * already-queued scheduler task executes while the environment is
+ * alive, unmount, then drain the unmount commit's scheduled work too.
+ * Errors raised by that work still surface — nothing is suppressed. */
+const drainQueue = () => new Promise((r) => setTimeout(r, 0));
+afterEach(async () => {
+  await drainQueue();
+  cleanup();
+  await drainQueue();
+  await drainQueue();
+});
 
 describe("ModelManagerPage — C5-E compatibility surface", () => {
   beforeEach(() => {
