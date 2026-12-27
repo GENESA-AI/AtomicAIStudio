@@ -287,8 +287,12 @@ export function SpatialEditor({ path, clip, detail, clipLocal, busy,
     if (!d.kind) return;
     const tol = tolFor(e);
     if (d.kind === "pan") {
-      setViewport((v) => ({ ...v,
-        cx: v.cx - (c[0] - d.last[0]), cy: v.cy - (c[1] - d.last[1]) }));
+      /* The delta must be computed BEFORE queueing the state update —
+       * the updater runs later (deferred when other updates are queued,
+       * e.g. the cursor setState fired earlier in this same event) and
+       * reads d.last at flush time, by which point it already equals c. */
+      const ddx = c[0] - d.last[0], ddy = c[1] - d.last[1];
+      setViewport((v) => ({ ...v, cx: v.cx - ddx, cy: v.cy - ddy }));
       d.last = c;
       return;
     }

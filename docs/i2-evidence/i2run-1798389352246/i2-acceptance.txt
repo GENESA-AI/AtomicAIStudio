@@ -1,0 +1,59 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 55074
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:55074
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project f1bb90b2-0608-4db6-aa04-1290eed80c9f, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+   OK — A editor mounted — canvas + committed doc + nodes rendered: OK
+   … canvas 531×256 css-px · DPR 1
+[4] B — node drag commits exactly one governed update
+   … mid-gesture: ghost=true snap-cue=true committed-rev=1
+   OK — n1 moved by ~+150/−160 comp units: OK
+   OK — path revision bumped once: OK
+   OK — ghost path drawn mid-gesture: OK
+   OK — committed doc untouched mid-gesture (rev still rev0): OK
+[5] C — handle drag commits the control point
+   OK — handles render for the selected node: OK
+   OK — s1.c2 handle located in the DOM: OK
+   … c2 committed at 890.0,200.0 (expected ≈ 927.8,168.1, scale 0.237)
+   OK — c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale): FAIL
+   OK — C — handle drag commits the control point — FAIL: assert: c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale)
+[6] D — pointer capture: release OUTSIDE the canvas still commits
+   OK — n3 press point lands inside the canvas: OK
+   … mid-outside-drag: ghost=true (press @885,471)
+   OK — n3 committed a move begun inside + released outside the canvas: OK
+[7] E — marquee selects multiple nodes; one drag moves both
+   OK — marquee rect drawn during the drag: OK
+   … marquee client box 664,381→785,428; n1@{"sx":168.07407407407408,"sy":80.61111111111111} n2@{"sx":251.27777777777777,"sy":71.11111111111111}
+   OK — marquee selected ≥2 nodes (fill/radius selection marker): OK
+   OK — marquee move — n1 AND n2 both shifted by the drag: OK
+[8] F — pan/zoom changes the view, never the committed doc
+   OK — fit-path button located: OK
+   OK — zoom remap moved node screen position: OK
+   … wheel best-effort: n1 sx 171.17309855027025
+   OK — pan tool engaged: OK
+   OK — pan press point lands inside the canvas: OK
+   OK — pan drag remaps node screen position: FAIL
+   OK — F — pan/zoom changes the view, never the committed doc — FAIL: assert: pan drag remaps node screen position
+[9] G — snapping: committed coord lands on the 10-unit grid
+   OK — committed x snaps to a 10-unit multiple (or no-op): OK
+   … n3 committed at 1499.140625,-401.171875 (from 1499.140625,-401.171875)
+[10] H — Escape cancels the gesture; nothing commits
+   OK — Escape cancelled the drag — node unchanged, revision unchanged: OK
+[11] I — pending vs committed separation (verified mid-gesture in B)
+   OK — ghost drawn + committed rev unchanged during B's in-flight drag: OK
+[12] J — governed bridge: stale revision refusal + bound delete refusal
+   OK — stale pinned commit refused — honest error surfaced: FAIL
+   OK — J — governed bridge: stale revision refusal + bound delete refusal — FAIL: assert: stale pinned commit refused — honest error surfaced
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS B — node drag commits exactly one governed update
+  FAIL C — handle drag commits the control point — assert: c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale)
+  PASS D — pointer capture: release OUTSIDE the canvas still commits
+  PASS E — marquee selects multiple nodes; one drag moves both
+  FAIL F — pan/zoom changes the view, never the committed doc — assert: pan drag remaps node screen position
+  PASS G — snapping: committed coord lands on the 10-unit grid
+  PASS H — Escape cancels the gesture; nothing commits
+  PASS I — pending vs committed separation (verified mid-gesture in B)
+  FAIL J — governed bridge: stale revision refusal + bound delete refusal — assert: stale pinned commit refused — honest error surfaced

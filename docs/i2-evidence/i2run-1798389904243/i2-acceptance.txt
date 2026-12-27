@@ -1,0 +1,8 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 55074
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:55074
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 30702e62-603b-46fc-a7fd-b94abd1f6758, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+FAIL: js: {"exceptionId":8,"text":"Uncaught","lineNumber":2,"columnNumber":24,"scriptId":"1027","exception":{"type":"object","subtype":"error","className":"TypeError","description":"TypeError: Cannot read properties of null (reading 'options')\n    at <anonymous>:3:25\n    at <anonymous>:8:25","objectId":"530

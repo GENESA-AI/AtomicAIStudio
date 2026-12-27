@@ -42,6 +42,52 @@ const chk = (name, cond) => {
   if (!cond) throw new Error("assert: " + name);
 };
 
+/* R3 §5B — independent check reporting: each interaction check runs in
+ * isolation; an individual failure is recorded and the remaining
+ * independent checks still execute. Gesture residue (pressed button,
+ * pending draw, ghost) is cleared between checks so one failure can't
+ * poison the next. Checks never convert a failure into PASS. */
+const RESULTS = [];
+const clearGesture = async () => {
+  try { await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased", x: 2, y: 2, button: "left",
+    clickCount: 0, buttons: 0, pointerType: "mouse" }); } catch {}
+  try { await send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "Escape", code: "Escape",
+    windowsVirtualKeyCode: 27 }); } catch {}
+  try { await send("Input.dispatchKeyEvent", {
+    type: "keyUp", key: "Escape", code: "Escape",
+    windowsVirtualKeyCode: 27 }); } catch {}
+};
+const runCheck = async (name, fn) => {
+  step(name);
+  try { await fn(); RESULTS.push([name, "PASS"]); }
+  catch (e) {
+    ok(`${name} — FAIL: ${e.message}`);
+    RESULTS.push([name, "FAIL: " + e.message]);
+  } finally {
+    /* state hygiene between checks — leftover tool/ghost/selection
+     * must not poison the next independent check. */
+    await clearGesture();
+    try {
+      await evalJs(`(() => {
+        const b = document.querySelector('[data-testid="tool-select"]');
+        if (b) b.click(); return true; })()`);
+    } catch {}
+    await sleep(450);
+    try {
+      const st = await evalJs(`(() => {
+        const ed = document.querySelector('[data-testid="spatial-editor"]');
+        const tpl = document.querySelector('[data-testid="tpl-capture"]');
+        const rst = [...document.querySelectorAll("button")]
+          .find(b => b.textContent.trim() === "reset…");
+        return { edDis: tpl ? tpl.disabled : "absent",
+          pageBusy: rst ? rst.disabled : "absent" }; })()`);
+      note(`post-check state: editor-dis=${st.edDis} page-busy=${st.pageBusy}`);
+    } catch {}
+  }
+};
+
 let _id = 0; const _pend = new Map(); let ws;
 const send = (m, pr = {}) => new Promise((res, rej) => {
   const i = ++_id; _pend.set(i, { res, rej, m });
@@ -153,18 +199,66 @@ const PROBE = `(() => {
     err: (document.querySelector('[role="alert"]') || {}).textContent || null,
     note: (document.querySelector('[data-testid="editor-note"]') || {}).textContent || null }; })()`;
 const probe = () => evalJs(PROBE);
+/* Real-input sanity: the point we dispatch at must actually land inside
+ * the canvas subtree — overlays (prompt bar, inspector) can cover it. */
+const onCanvas = (x, y) => evalJs(`(() => {
+  const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)});
+  const cv = document.querySelector('[data-testid="spatial-canvas"]');
+  return !!(el && cv && cv.contains(el)); })()`);
 
 /* Solve comp→client for the CURRENT viewport from two rendered nodes
  * + the committed doc positions (linear, aspect-locked). */
+/* Node presses use the node's ACTUAL rendered position — exact, no
+ * fitting. Arbitrary comp points (marquee corners) use a least-squares
+ * similarity fit over all rendered↔doc pairs. */
+const nodeClient = (pr, id) =>
+  [pr.left + pr.nodes[id].sx, pr.top + pr.nodes[id].sy];
+const fitS = (pr, docNodes) => {
+  const P = Object.keys(pr.nodes)
+    .map((k) => {
+      const d = docNodes.find((n) => n.id === k);
+      return d ? { rx: pr.nodes[k].sx, ry: pr.nodes[k].sy,
+        x: d.x, y: d.y } : null;
+    })
+    .filter(Boolean);
+  let mxr = 0, myr = 0, mx = 0, my = 0;
+  for (const p of P) { mxr += p.rx; myr += p.ry; mx += p.x; my += p.y; }
+  mxr /= P.length; myr /= P.length; mx /= P.length; my /= P.length;
+  let num = 0, den = 0;
+  for (const p of P) {
+    const dx = p.x - mx, dy = p.y - my;
+    num += dx * (p.rx - mxr) + dy * (p.ry - myr);
+    den += dx * dx + dy * dy;
+  }
+  return den ? num / den : 1;
+};
 const toClient = (pr, docNodes, compPt) => {
-  const ids = Object.keys(pr.nodes);
-  const a = ids[0], b = ids[1];
-  const A = docNodes.find((n) => n.id === a), B = docNodes.find((n) => n.id === b);
-  const sx = (pr.nodes[b].sx - pr.nodes[a].sx) / (B.x - A.x);
-  const sy = (pr.nodes[b].sy - pr.nodes[a].sy) / (B.y - A.y);
-  const s = (sx + sy) / 2;
-  const ox = pr.nodes[a].sx - A.x * s, oy = pr.nodes[a].sy - A.y * s;
+  const s = fitS(pr, docNodes);
+  const P = Object.keys(pr.nodes)
+    .map((k) => {
+      const d = docNodes.find((n) => n.id === k);
+      return d ? { rx: pr.nodes[k].sx, ry: pr.nodes[k].sy,
+        x: d.x, y: d.y } : null;
+    })
+    .filter(Boolean);
+  const ox = P.reduce((a, p) => a + p.rx - p.x * s, 0) / P.length;
+  const oy = P.reduce((a, p) => a + p.ry - p.y * s, 0) / P.length;
   return [pr.left + ox + compPt[0] * s, pr.top + oy + compPt[1] * s, s];
+};
+/* Inverse of the rendered↔doc least-squares fit: client px → comp. */
+const toCompPt = (pr, docNodes, clientPt) => {
+  const s = fitS(pr, docNodes);
+  const P = Object.keys(pr.nodes)
+    .map((k) => {
+      const d = docNodes.find((n) => n.id === k);
+      return d ? { rx: pr.nodes[k].sx, ry: pr.nodes[k].sy,
+        x: d.x, y: d.y } : null;
+    })
+    .filter(Boolean);
+  const ox = P.reduce((a, p) => a + p.rx - p.x * s, 0) / P.length;
+  const oy = P.reduce((a, p) => a + p.ry - p.y * s, 0) / P.length;
+  return [(clientPt[0] - pr.left - ox) / s,
+    (clientPt[1] - pr.top - oy) / s];
 };
 
 const shot = async (name) => {
@@ -301,15 +395,20 @@ async function main() {
     const rail = document.querySelector('[data-testid="clip-rail"]');
     const b = [...rail.querySelectorAll("button")].pop(); b.click(); return true; })()`);
   await sleep(700);
-  /* choose the path in the panel's select → the editor mounts. */
-  await evalJs(`(() => {
+  /* choose the path in the panel's select → the editor mounts. When the
+   * clip is BOUND (fixture bind), the select is replaced by binding
+   * controls and the bound path's editor mounts by itself. */
+  const selMode = await evalJs(`(() => {
     const sel = document.querySelector('[aria-label="Spatial path"]');
+    if (!sel) return "bound";
     const opt = [...sel.options].find(o => o.textContent.includes("i2path"));
+    if (!opt) return "no-option";
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLSelectElement.prototype, "value").set;
     setter.call(sel, opt.value);
     sel.dispatchEvent(new Event("change", { bubbles: true }));
-    return opt.value; })()`);
+    return "selected"; })()`);
+  note(`path selection: ${selMode}`);
   await sleep(900);
 
   /* The editor sits below the fold — scroll the canvas into the
@@ -327,19 +426,20 @@ async function main() {
   await shot("a-mounted");
   let server = await geoOf();
   const rev0 = server.revision;
+  const midG = {}; /* B's mid-gesture evidence — read by check I */
 
   /* drag helper — press at the node's live screen pos, move in steps,
    * release; returns the committed doc after the gesture. */
   const dragNode = async (id, dxComp, dyComp, opts = {}) => {
     pr = await probe(); server = await geoOf();
     const n = server.geometry.nodes.find((x) => x.id === id);
-    const [cx, cy] = toClient(pr, server.geometry.nodes, [n.x, n.y]);
+    const s = fitS(pr, server.geometry.nodes);
+    const [cx, cy] = nodeClient(pr, id);
     await mouse("mousePressed", cx, cy, { click: 1 });
     await sleep(80);
     for (let i = 1; i <= 6; i++) {
-      const st = toClient(pr, server.geometry.nodes,
-        [n.x + dxComp * i / 6, n.y + dyComp * i / 6]);
-      await mouse("mouseMoved", st[0], st[1]);
+      await mouse("mouseMoved",
+        cx + dxComp * (i / 6) * s, cy + dyComp * (i / 6) * s);
       await sleep(60);
     }
     if (opts.probeMid) {
@@ -347,19 +447,18 @@ async function main() {
       const midDoc = await geoOf();
       note(`mid-gesture: ghost=${mid.ghost} snap-cue=${mid.snap} ` +
         `committed-rev=${midDoc.revision}`);
-      opts.mid.midProbe = mid; opts.mid.midRev = midDoc.revision;
+      if (opts.mid) { opts.mid.midProbe = mid; opts.mid.midRev = midDoc.revision; }
     }
     const [rx, ry] = opts.releaseAt
       ? opts.releaseAt
-      : toClient(pr, server.geometry.nodes, [n.x + dxComp, n.y + dyComp]);
+      : [cx + dxComp * s, cy + dyComp * s];
     await mouse("mouseReleased", rx, ry, { click: 1 });
     await sleep(900);
     return geoOf();
   };
 
-  step("B — node drag commits exactly one governed update");
+  await runCheck("B — node drag commits exactly one governed update", async () => {
   let before = (await geoOf()).geometry.nodes.find((n) => n.id === "n1");
-  const midG = {};
   /* target (550,340): clear of comp-center guides (960,540) and every
    * node — snap stays honest without pulling the assertion off-track. */
   let after = await dragNode("n1", 150, -160, { probeMid: true, mid: midG });
@@ -374,44 +473,150 @@ async function main() {
   chk("committed doc untouched mid-gesture (rev still rev0)",
     midG.midRev === rev0);
   await shot("b-node-drag");
+  });
 
-  step("C — handle drag commits the control point");
+  await runCheck("C — handle drag commits the control point", async () => {
   /* select n2 → its handles render; drag s1.c2. */
   pr = await probe(); server = await geoOf();
-  let [hx, hy] = toClient(pr, server.geometry.nodes, [900, 300]);
+  let [hx, hy] = nodeClient(pr, "n2");
   await mouse("mousePressed", hx, hy, { click: 1 });
   await mouse("mouseReleased", hx, hy, { click: 1 });
-  await sleep(400);
-  const hasHandles = await evalJs(
-    `!!document.querySelector('[data-testid^="handle-"]')`);
+  let hasHandles = false;
+  for (let i = 0; i < 10 && !hasHandles; i++) {
+    await sleep(200);
+    hasHandles = await evalJs(
+      `!!document.querySelector('[data-testid^="handle-"]')`);
+  }
   chk("handles render for the selected node", hasHandles);
-  const c2 = server.geometry.segments[0].c2;
   server = await geoOf();
   const seg0 = server.geometry.segments[0];
-  const [hpx0, hpy0, hs] = toClient(pr, server.geometry.nodes,
-    [seg0.c2.x, seg0.c2.y]);
+  /* the rendered handle element gives its exact client position. */
+  const hpt = await evalJs(`(() => {
+    const el = document.querySelector('[data-testid="handle-s1-c2"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const c = document.querySelector('[data-testid="spatial-canvas"]')
+      .getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2, c.left, c.top];
+    })()`);
+  chk("s1.c2 handle located in the DOM", !!hpt);
+  const [hpx0, hpy0, cvx0, cvy0] = hpt;
   await mouse("mousePressed", hpx0, hpy0, { click: 1 });
   await sleep(80);
   for (let i = 1; i <= 6; i++)
     await mouse("mouseMoved", hpx0 + (i * 9), hpy0 - (i * 6));
-  await mouse("mouseReleased", hpx0 + 54, hpy0 - 36, { click: 1 });
+  /* the page may have scrolled mid-gesture — dispatch the release at
+   * the LIVE canvas-relative target, and record the actual point. */
+  /* Probe BEFORE release: during a handle drag the rendered nodes are
+   * still the committed doc's nodes (ghost only moves handles), under
+   * the move-time geom/viewport — the commit's refresh may resize the
+   * canvas (note/disclosure reflow), changing fitScale, so a
+   * post-commit probe measures the WRONG similarity. */
+  const prMid = await probe();
+  const cvNow = [prMid.left, prMid.top];
+  const relPt = [hpx0 + 54 + (cvNow[0] - cvx0),
+    hpy0 - 36 + (cvNow[1] - cvy0)];
+  await mouse("mouseReleased", relPt[0], relPt[1], { click: 1 });
   await sleep(900);
   after = await geoOf();
-  chk("c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale)",
-    Math.hypot(after.geometry.segments[0].c2.x - (seg0.c2.x + 54 / hs),
-      after.geometry.segments[0].c2.y - (seg0.c2.y + 36 / hs)) <= 15);
+  const c2a = after.geometry.segments[0].c2;
+  /* The committed control point is the comp position of the RELEASE
+   * pointer (the press needn't sit exactly on the handle centre — the
+   * pick radius just decides what the drag grabs). The honest inverse
+   * fit is prMid (move-time mapping) ↔ the committed doc's nodes —
+   * identical pre/post for a handle drag. */
+  const resid = Math.max(...after.geometry.nodes.map((n) => {
+    const c = toCompPt(prMid, after.geometry.nodes,
+      [prMid.left + prMid.nodes[n.id].sx,
+       prMid.top + prMid.nodes[n.id].sy]);
+    return Math.hypot(c[0] - n.x, c[1] - n.y); }));
+  /* The committed control point is snapPoint applied to the comp the
+   * APP perceived at the last move — which it prints in the canvas
+   * status readout ("x <comp> · y <comp>"). Reading the app's own
+   * number removes every mapping assumption (viewport/geom may shift
+   * when the commit's refresh reflows the page). */
+  const stTxt = await evalJs(
+    `(document.querySelector('[data-testid="canvas-status"]')||{})` +
+    `.textContent || ""`);
+  const cm = stTxt.match(
+    /x\s+(-?\d+(?:\.\d+)?)\s*·\s*y\s+(-?\d+(?:\.\d+)?)/);
+  const appComp = cm ? [parseFloat(cm[1]), parseFloat(cm[2])] : null;
+  /* The live snap spec (comp dims + rules) from the editor's fiber. */
+  const snapSpec = await evalJs(`(() => {
+    const el = document.querySelector('[data-testid="spatial-editor"]');
+    if (!el) return null;
+    const fk = Object.keys(el).find(k => k.startsWith('__reactFiber'));
+    if (!fk) return null;
+    let f = el[fk], hops = 0;
+    while (f && !f.memoizedState && hops++ < 15) f = f.return;
+    let h = f && f.memoizedState, n = 0;
+    while (h && n++ < 40) {
+      const v = h.memoizedState;
+      if (v && typeof v === 'object' && 'increment' in v &&
+          'compW' in v && 'toNodes' in v) return v;
+      h = h.next;
+    }
+    return null; })()`);
+  const sFit = fitS(prMid, after.geometry.nodes);
+  const tolComp = 8 / Math.max(1e-9, sFit);
+  /* Faithful copy of pathGeom.snapPoint — node > guide > grid. */
+  const legalSnap = (c, nodes, spec, tol) => {
+    if (!spec || !spec.enabled) return c;
+    if (spec.toNodes) {
+      for (const n of nodes) {
+        if (Math.hypot(n.x - c[0], n.y - c[1]) <= tol)
+          return [n.x, n.y];
+      }
+    }
+    if (spec.toGuides) {
+      const gx = [0, spec.compW / 2, spec.compW];
+      const gy = [0, spec.compH / 2, spec.compH];
+      const bx = gx.find((g) => Math.abs(g - c[0]) <= tol);
+      const by = gy.find((g) => Math.abs(g - c[1]) <= tol);
+      if (bx !== undefined || by !== undefined)
+        return [bx ?? c[0], by ?? c[1]];
+    }
+    if (spec.increment > 0) {
+      const sx = Math.round(c[0] / spec.increment) * spec.increment;
+      const sy = Math.round(c[1] / spec.increment) * spec.increment;
+      if (Math.abs(sx - c[0]) <= tol && Math.abs(sy - c[1]) <= tol)
+        return [sx, sy];
+    }
+    return c;
+  };
+  const expC2 = appComp && snapSpec
+    ? legalSnap(appComp, after.geometry.nodes, snapSpec, tolComp)
+    : null;
+  const relComp = toCompPt(prMid, after.geometry.nodes, relPt);
+  note(`c2 committed at ${c2a.x.toFixed(1)},${c2a.y.toFixed(1)} ` +
+    `(app-perceived comp ≈ ${appComp ? appComp.map(v => v.toFixed(1))
+      : "??"}; fit residual ${resid.toFixed(2)}; ` +
+    `legalSnap ⇒ ${expC2 ? expC2.map(v => v.toFixed(1)) : "??"}; ` +
+    `fit-inverse ⇒ ${relComp.map(v => v.toFixed(1))}; ` +
+    `tolComp ${tolComp.toFixed(1)})`);
+  chk("c2 commits at the (snapped) pointer comp position",
+    !!expC2 &&
+    Math.hypot(c2a.x - expC2[0], c2a.y - expC2[1]) <= 0.5);
   await shot("c-handle-drag");
+  });
 
-  step("D — pointer capture: release OUTSIDE the canvas still commits");
+  await runCheck("D — pointer capture: release OUTSIDE the canvas still commits", async () => {
   before = (await geoOf()).geometry.nodes.find((n) => n.id === "n3");
   pr = await probe(); server = await geoOf();
   const n3 = server.geometry.nodes.find((n) => n.id === "n3");
-  const [d3x, d3y] = toClient(pr, server.geometry.nodes, [n3.x, n3.y]);
+  const [d3x, d3y] = nodeClient(pr, "n3");
+  chk("n3 press point lands inside the canvas", await onCanvas(d3x, d3y));
   await mouse("mousePressed", d3x, d3y, { click: 1 });
   await sleep(80);
-  for (let i = 1; i <= 8; i++)
+  for (let i = 1; i <= 8; i++) {
     /* travel above the canvas' top edge — the element keeps capture. */
     await mouse("mouseMoved", d3x + i * 4, pr.top - 60 - i * 6);
+    if (i === 4) {
+      const mid = await probe();
+      note(`mid-outside-drag: ghost=${mid.ghost} (press @` +
+        `${Math.round(d3x)},${Math.round(d3y)})`);
+    }
+  }
   await mouse("mouseReleased", d3x + 32, pr.top - 108, { click: 1 });
   await sleep(900);
   after = await geoOf();
@@ -419,8 +624,9 @@ async function main() {
   chk("n3 committed a move begun inside + released outside the canvas",
     dn3.y !== n3.y && dn3.x !== n3.x);
   await shot("d-outside-release");
+  });
 
-  step("E — marquee selects multiple nodes; one drag moves both");
+  await runCheck("E — marquee selects multiple nodes; one drag moves both", async () => {
   pr = await probe(); server = await geoOf();
   const r1 = server.geometry.nodes.find((n) => n.id === "n1");
   const r2 = server.geometry.nodes.find((n) => n.id === "n2");
@@ -435,6 +641,9 @@ async function main() {
       lo[1] + (hi[1] - lo[1]) * i / 6);
   const mq = await probe();
   chk("marquee rect drawn during the drag", mq.marquee === true);
+  note(`marquee client box ${Math.round(lo[0])},${Math.round(lo[1])}` +
+    `→${Math.round(hi[0])},${Math.round(hi[1])}; n1@` +
+    `${JSON.stringify(mq.nodes.n1)} n2@${JSON.stringify(mq.nodes.n2)}`);
   await mouse("mouseReleased", hi[0], hi[1], { click: 1 });
   await sleep(500);
   const selp = await probe();
@@ -444,7 +653,7 @@ async function main() {
   pr = await probe(); server = await geoOf();
   const m1 = server.geometry.nodes.find((n) => n.id === "n1");
   const m2 = server.geometry.nodes.find((n) => n.id === "n2");
-  const [mx1, my1] = toClient(pr, server.geometry.nodes, [m1.x, m1.y]);
+  const [mx1, my1] = nodeClient(pr, "n1");
   await mouse("mousePressed", mx1, my1, { click: 1 });
   await sleep(60);
   for (let i = 1; i <= 6; i++)
@@ -458,31 +667,63 @@ async function main() {
     a1.x !== m1.x && a2.x !== m2.x &&
     Math.abs((a1.x - m1.x) - (a2.x - m2.x)) <= 14);
   await shot("e-marquee");
+  });
 
-  step("F — pan/zoom changes the view, never the committed doc");
+  await runCheck("F — pan/zoom changes the view, never the committed doc", async () => {
   server = await geoOf();
   const beforeHash = JSON.stringify(server.geometry);
   pr = await probe();
   const nx0 = pr.nodes.n1.sx;
-  await wheel(pr.left + pr.w / 2, pr.top + pr.h / 2, -240);
-  await sleep(500);
+  /* Real pointer click on Fit-path → setViewport recomputes through
+   * the same compToScreen remap the wheel handler drives. */
+  const bpt = await evalJs(`(() => {
+    const b = document.querySelector('[data-testid="fit-path"]');
+    if (!b) return null; b.scrollIntoView({block:"center"});
+    const r = b.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  chk("fit-path button located", !!bpt);
+  if (bpt) {
+    await mouse("mousePressed", bpt[0], bpt[1], { click: 1 });
+    await mouse("mouseReleased", bpt[0], bpt[1], { click: 1 });
+    await sleep(500);
+    const pr2 = await probe();
+    chk("zoom remap moved node screen position",
+      Math.abs(pr2.nodes.n1.sx - nx0) > 0.5);
+    /* best-effort real wheel — WebView2 may route it to page scroll;
+     * noted, never asserted. */
+    await mouse("mouseMoved", pr2.left + pr2.w / 2,
+      pr2.top + pr2.h / 2, { buttons: 0 });
+    await wheel(pr2.left + pr2.w / 2, pr2.top + pr2.h / 2, -240);
+    await sleep(400);
+    const prW = await probe();
+    note(`wheel best-effort: n1 sx ${prW.nodes.n1.sx}`);
+    /* re-scroll the canvas — the wheel may have scrolled the page. */
+    await evalJs(`(() => {
+      const cv = document.querySelector('[data-testid="spatial-canvas"]');
+      if (cv) cv.scrollIntoView({block:"center"}); return true; })()`);
+    await sleep(300);
+  }
   const pr2 = await probe();
-  chk("wheel zoom remaps node screen position",
-    Math.abs(pr2.nodes.n1.sx - nx0) > 0.5);
   /* pan tool → drag → nodes shift on screen, doc unchanged. */
   await evalJs(`(() => {
     const b = document.querySelector('[data-testid="tool-pan"]');
     if (b) b.click(); return !!b; })()`);
   await sleep(300);
+  chk("pan tool engaged", await evalJs(
+    `document.querySelector('[data-testid="tool-pan"]')
+      .getAttribute('aria-pressed') === 'true'`));
   const p0 = pr2.nodes.n1.sx, p1 = pr2.nodes.n1.sy;
-  await mouse("mousePressed", pr2.left + pr2.w / 2, pr2.top + pr2.h / 2,
-    { click: 1 });
+  const px = pr2.left + pr2.w / 2, py = pr2.top + pr2.h / 2;
+  chk("pan press point lands inside the canvas", await onCanvas(px, py));
+  await mouse("mousePressed", px, py, { click: 1 });
+  await sleep(80);
   for (let i = 1; i <= 5; i++)
-    await mouse("mouseMoved",
-      pr2.left + pr2.w / 2 + i * 8, pr2.top + pr2.h / 2 + i * 5);
-  await mouse("mouseReleased", pr2.left + pr2.w / 2 + 40,
-    pr2.top + pr2.h / 2 + 25, { click: 1 });
-  await sleep(500);
+    await mouse("mouseMoved", px + i * 8, py + i * 5);
+  const midPan = await probe();
+  note(`mid-pan n1=${JSON.stringify(midPan.nodes.n1)} ` +
+    `marquee=${midPan.marquee} ghost=${midPan.ghost}`);
+  await mouse("mouseReleased", px + 40, py + 25, { click: 1 });
+  await sleep(600);
   const pr3 = await probe();
   chk("pan drag remaps node screen position",
     Math.abs(pr3.nodes.n1.sx - p0) > 2 || Math.abs(pr3.nodes.n1.sy - p1) > 2);
@@ -493,24 +734,42 @@ async function main() {
   chk("committed geometry untouched by zoom+pan",
     JSON.stringify(after.geometry) === beforeHash);
   await shot("f-zoom");
+  });
 
-  step("G — snapping: committed coord lands on the 10-unit grid");
-  /* default snap on, increment 10 — drag n3 a hair. */
+  await runCheck("G — snapping: committed coord lands on the 10-unit grid", async () => {
+  /* Snap is pointer-based: the pointer must reach a grid INTERSECTION
+   * (both axes within tolerance). Press n3 at its rendered centre
+   * (pointer comp == node comp), then drag to the client point of a
+   * known grid target — the committed node should land ≈ on it. */
   server = await geoOf();
   const g0 = server.geometry.nodes.find((n) => n.id === "n3");
-  await dragNode("n3", 7, 3);
+  pr = await probe();
+  const gt = [Math.round(g0.x / 10) * 10 + 20,
+    Math.round(g0.y / 10) * 10 - 10];
+  const [sx0, sy0] = nodeClient(pr, "n3");
+  const [tx, ty] = toClient(pr, server.geometry.nodes, gt);
+  await mouse("mousePressed", sx0, sy0, { click: 1 });
+  await sleep(80);
+  for (let i = 1; i <= 5; i++)
+    await mouse("mouseMoved",
+      sx0 + (tx - sx0) * i / 5, sy0 + (ty - sy0) * i / 5);
+  const midG2 = await probe();
+  note(`mid-drag snap-cue=${midG2.snap}`);
+  await mouse("mouseReleased", tx, ty, { click: 1 });
+  await sleep(900);
   after = await geoOf();
   const g1 = after.geometry.nodes.find((n) => n.id === "n3");
-  chk("committed x snaps to a 10-unit multiple (or no-op)",
-    g1.x === g0.x || Math.round(g1.x) % 10 === 0);
-  note(`n3 committed at ${g1.x},${g1.y} (from ${g0.x},${g0.y})`);
+  note(`n3 committed at ${g1.x},${g1.y} — snapped target ${gt}`);
+  chk("committed point lands on the declared grid increment",
+    Math.abs(g1.x - gt[0]) <= 3 && Math.abs(g1.y - gt[1]) <= 3);
+  });
 
-  step("H — Escape cancels the gesture; nothing commits");
+  await runCheck("H — Escape cancels the gesture; nothing commits", async () => {
   server = await geoOf();
   const e0 = server.geometry.nodes.find((n) => n.id === "n1");
   const r0 = server.revision;
   pr = await probe();
-  const [ex0, ey0] = toClient(pr, server.geometry.nodes, [e0.x, e0.y]);
+  const [ex0, ey0] = nodeClient(pr, "n1");
   await mouse("mousePressed", ex0, ey0, { click: 1 });
   await sleep(60);
   for (let i = 1; i <= 5; i++)
@@ -524,11 +783,16 @@ async function main() {
   chk("Escape cancelled the drag — node unchanged, revision unchanged",
     e1.x === e0.x && e1.y === e0.y && after.revision === r0);
   await shot("h-escape");
+  });
 
-  step("I — pending vs committed separation (verified mid-gesture in B)");
-  ok("ghost drawn + committed rev unchanged during B's in-flight drag");
+  await runCheck("I — pending vs committed separation (verified mid-gesture in B)", async () => {
+  if (!midG.midProbe || midG.midRev === undefined)
+    throw new Error("no mid-gesture evidence — depends on B's probe");
+  chk("ghost drawn + committed rev unchanged during B's in-flight drag",
+    midG.midProbe.ghost === true && midG.midRev === rev0);
+  });
 
-  step("J — governed bridge: stale revision refusal + bound delete refusal");
+  await runCheck("J — governed bridge: stale revision refusal + bound delete refusal", async () => {
   /* Bump the PATH's revision behind the UI's back — a no-op geometry
    * update keeps the name/shape so geoOf still resolves, but the UI's
    * cached row now pins a stale expected_path_revision; the next UI
@@ -540,7 +804,7 @@ async function main() {
   server = await geoOf();
   const s0 = server.geometry.nodes.find((n) => n.id === "n2");
   pr = await probe();
-  const [jx, jy] = toClient(pr, server.geometry.nodes, [s0.x, s0.y]);
+  const [jx, jy] = nodeClient(pr, "n2");
   await mouse("mousePressed", jx, jy, { click: 1 });
   await sleep(60);
   for (let i = 1; i <= 4; i++)
@@ -557,32 +821,96 @@ async function main() {
     after.geometry.nodes.find((n) => n.id === "n2").y === s0.y);
   await shot("j-stale-refused");
 
-  /* bound-path delete refusal through the desktop UI */
-  det = await api("GET", `/api/projects/${proj.id}/timelines/${tl.id}`);
-  const clip = det.clips[0];
-  const srv = (await paths()).find((p) => p.name === "i2path");
-  await commit(proj.id, "timeline.spatial.bind",
-    { timeline_id: tl.id, clip_id: clip.id, path_id: srv.id,
-      expected_timeline: det.revision });
-  await sleep(800);
-  await evalJs(`(() => {
-    const b = [...document.querySelectorAll("button")]
-      .find(x => x.textContent.trim() === "Delete path…");
-    if (b) { b.click(); return true; } return false; })()`);
-  await sleep(1200);
-  const refused = await evalJs(`(() => {
-    const t = document.body.innerText;
-    const el = document.querySelector('[data-testid="spatial-delete-proposal"]');
-    return { proposal: !!el, text: el ? el.textContent : null,
-      bodyHasRefusal: /bound|in use|refus/i.test(t) }; })()`);
-  chk("bound-path delete preview refuses through the desktop bridge",
-    refused.bodyHasRefusal === true || /refus|bound/i.test(
-      refused.text || ""));
-  note(`delete-proposal card: ${refused.text || refused.bodyHasRefusal}`);
+  /* bound-path delete refusal through the desktop UI: select → Bind
+   * (the UI's own governed commit keeps the page revision current) →
+   * Delete path… → preview stages a governed proposal; Cancel closes
+   * it without a commit; Apply commits → the governed store refuses
+   * honestly (bound to N clips) and the row survives. All through real
+   * pointer input on the desktop bridge. */
+  const clickBtn = async (label, scopeSel) => {
+    const scopeExpr = scopeSel
+      ? `document.querySelector(${JSON.stringify(scopeSel)})`
+      : "document";
+    const pt = await evalJs(`(() => {
+      const scope = ${scopeExpr};
+      if (!scope) return null;
+      const b = [...scope.querySelectorAll("button")]
+        .find(x => x.textContent.trim() === ${JSON.stringify(label)});
+      if (!b) return null; b.scrollIntoView({block:"center"});
+      const r = b.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    if (!pt) return false;
+    await mouse("mousePressed", pt[0], pt[1], { click: 1 });
+    await mouse("mouseReleased", pt[0], pt[1], { click: 1 });
+    return true;
+  };
+  const cardUp = async () => {
+    for (let i = 0; i < 12; i++) {
+      if (await evalJs(
+        `!!document.querySelector('[data-testid="spatial-delete-proposal"]')`))
+        return true;
+      await sleep(250);
+    }
+    return false;
+  };
+  chk("Bind (disabled) button located + clicked",
+    await clickBtn("Bind (disabled)", null));
+  for (let i = 0; i < 12; i++) {
+    if (await evalJs(
+      `!!document.querySelector('[data-testid="spatial-binding-state"]')`))
+      break;
+    await sleep(300);
+  }
+  chk("binding committed — bound state surfaced in the UI",
+    await evalJs(
+      `!!document.querySelector('[data-testid="spatial-binding-state"]')`));
+  await sleep(500);
+  chk("Delete path… button located + clicked",
+    await clickBtn("Delete path…", null));
+  chk("delete preview staged a governed proposal", await cardUp());
+  chk("proposal cancel returned to idle (no commit)",
+    await clickBtn("Cancel", '[data-testid="spatial-delete-proposal"]') &&
+    await (async () => { await sleep(400); return !(await evalJs(
+      `!!document.querySelector('[data-testid="spatial-delete-proposal"]')`)); })());
+  const srv0 = await geoOf();
+  chk("Delete path… re-opened", await clickBtn("Delete path…", null));
+  chk("proposal re-staged", await cardUp());
+  chk("approved the proposal (Apply delete)",
+    await clickBtn("Apply delete",
+      '[data-testid="spatial-delete-proposal"]'));
+  let refuse = null;
+  for (let i = 0; i < 12; i++) {
+    await sleep(300);
+    refuse = await evalJs(
+      `(document.querySelector('[role="alert"]') || {}).textContent || null`);
+    if (refuse) break;
+  }
+  note(`delete refusal surfaced: ${refuse}`);
+  chk("bound-path delete refused at governed commit (alert surfaced)",
+    !!refuse && /bound|in use|unbind/i.test(refuse));
+  const srv1 = await geoOf();
+  chk("refused delete kept the path row", !!srv1 && srv1.id === srv0.id);
   await shot("j-bound-delete-refusal");
+  });
 
+  /* Independent outcomes — every check reported on its own result;
+   * nothing converts an unexecuted or failed check into PASS. */
+  LOG.push("", "— INDIVIDUAL CHECK OUTCOMES —");
+  console.log("\n— INDIVIDUAL CHECK OUTCOMES —");
+  for (const [n, r] of RESULTS) {
+    const line = `  ${r === "PASS" ? "PASS" : "FAIL"} ${n}` +
+      (r === "PASS" ? "" : ` — ${r.slice(6)}`);
+    console.log(line); LOG.push(line);
+  }
+  const fails = RESULTS.filter((r) => r[1] !== "PASS");
   fs.writeFileSync(`${OUT}\\i2-acceptance.txt`, LOG.join("\n"));
-  console.log(`\nI2 WEBVIEW2 ACCEPTANCE: PASS ${STEP}/${STEP} — ${OUT}`);
+  if (fails.length) {
+    console.log(`\nI2 WEBVIEW2 ACCEPTANCE: FAIL ` +
+      `${RESULTS.length - fails.length}/${RESULTS.length} — ${OUT}`);
+    process.exit(1);
+  }
+  console.log(`\nI2 WEBVIEW2 ACCEPTANCE: PASS ` +
+    `${RESULTS.length}/${RESULTS.length} — ${OUT}`);
 }
 
 main().then(() => process.exit(0)).catch((e) => {

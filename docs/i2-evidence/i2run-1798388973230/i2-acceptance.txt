@@ -1,0 +1,57 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 55074
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:55074
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 9c8e56d5-f77c-4e7d-af5c-dd0f7ed96ba5, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+   OK — A editor mounted — canvas + committed doc + nodes rendered: OK
+   … canvas 531×256 css-px · DPR 1
+[4] B — node drag commits exactly one governed update
+   … mid-gesture: ghost=true snap-cue=true committed-rev=1
+   OK — n1 moved by ~+150/−160 comp units: OK
+   OK — path revision bumped once: OK
+   OK — ghost path drawn mid-gesture: OK
+   OK — committed doc untouched mid-gesture (rev still rev0): OK
+[5] C — handle drag commits the control point
+   OK — handles render for the selected node: OK
+   OK — s1.c2 handle located in the DOM: OK
+   OK — c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale): FAIL
+   OK — C — handle drag commits the control point — FAIL: assert: c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale)
+[6] D — pointer capture: release OUTSIDE the canvas still commits
+   OK — n3 committed a move begun inside + released outside the canvas: FAIL
+   OK — D — pointer capture: release OUTSIDE the canvas still commits — FAIL: assert: n3 committed a move begun inside + released outside the canvas
+[7] E — marquee selects multiple nodes; one drag moves both
+   OK — marquee rect drawn during the drag: OK
+   OK — marquee selected ≥2 nodes (fill/radius selection marker): FAIL
+   OK — E — marquee selects multiple nodes; one drag moves both — FAIL: assert: marquee selected ≥2 nodes (fill/radius selection marker)
+[8] F — pan/zoom changes the view, never the committed doc
+   OK — fit-path button located: OK
+   OK — zoom remap moved node screen position: OK
+   … wheel best-effort: n1 sx 67.62560386473427
+   OK — pan drag remaps node screen position: FAIL
+   OK — F — pan/zoom changes the view, never the committed doc — FAIL: assert: pan drag remaps node screen position
+[9] G — snapping: committed coord lands on the 10-unit grid
+   OK — committed x snaps to a 10-unit multiple (or no-op): OK
+   … n3 committed at 1400,600 (from 1400,600)
+[10] H — Escape cancels the gesture; nothing commits
+   OK — Escape cancelled the drag — node unchanged, revision unchanged: OK
+[11] I — pending vs committed separation (verified mid-gesture in B)
+   OK — ghost drawn + committed rev unchanged during B's in-flight drag: OK
+[12] J — governed bridge: stale revision refusal + bound delete refusal
+   OK — stale pinned commit refused — honest error surfaced: OK
+   … error text: 422: {"detail":"path revision conflict: expected 1, current 2 — refresh and re-preview"}
+   OK — the refused drag did NOT commit: OK
+   OK — bound-path delete preview refuses through the desktop bridge: FAIL
+   OK — J — governed bridge: stale revision refusal + bound delete refusal — FAIL: assert: bound-path delete preview refuses through the desktop bridge
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS B — node drag commits exactly one governed update
+  FAIL C — handle drag commits the control point — assert: c2 moved by ~+54/−36 css-px (comp units ≈ px / live scale)
+  FAIL D — pointer capture: release OUTSIDE the canvas still commits — assert: n3 committed a move begun inside + released outside the canvas
+  FAIL E — marquee selects multiple nodes; one drag moves both — assert: marquee selected ≥2 nodes (fill/radius selection marker)
+  FAIL F — pan/zoom changes the view, never the committed doc — assert: pan drag remaps node screen position
+  PASS G — snapping: committed coord lands on the 10-unit grid
+  PASS H — Escape cancels the gesture; nothing commits
+  PASS I — pending vs committed separation (verified mid-gesture in B)
+  FAIL J — governed bridge: stale revision refusal + bound delete refusal — assert: bound-path delete preview refuses through the desktop bridge

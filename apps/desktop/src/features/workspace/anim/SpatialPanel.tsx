@@ -356,7 +356,14 @@ export function SpatialPanel({ clip, detail, clipLocal, busy, onChanged }: {
           : paths?.find((p) => p.id === pathId) ?? null;
         return editPath ? (
           <SpatialEditor path={editPath} clip={clip} detail={detail}
-            clipLocal={clipLocal} busy={dis} onChanged={onChanged} />
+            clipLocal={clipLocal} busy={dis}
+            onChanged={async () => {
+              /* the editor's own commits bump path.revision — the
+               * panel's paths list must refetch or every subsequent
+               * commit pins a stale expected_path_revision and is
+               * honestly refused (422 revision conflict). */
+              await Promise.all([refresh(), onChanged()]);
+            }} />
         ) : null;
       })()}
     </section>
