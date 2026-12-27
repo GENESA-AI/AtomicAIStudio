@@ -504,6 +504,14 @@ def check_clip_renderable(c: dict, tl_fps: Fraction) -> None:
               f"binding (path '{binding.get('path_id')}') is "
               "committed — spatial motion rendering is AVEP-3-I5 "
               "scope; disable or unbind the binding before export")
+    # AVEP-3-I3 — committed ENABLED camera resolution is likewise
+    # unsupported rendering state; disabled/unassigned is inert.
+    cam = ((c.get("camera") or {}).get("camera")) or {}
+    if cam.get("enabled"):
+        _fail(f"clip {c['clip_id']}: an enabled camera "
+              f"('{cam.get('id')}') is committed — camera rendering "
+              "is AVEP-3-I5 scope; disable the camera or unassign it "
+              "before export")
     anim = c.get("animation") or {}
     channels = parse_channels(anim, c["clip_id"])
     if not channels:

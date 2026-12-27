@@ -127,11 +127,37 @@ export interface AssistantSession {
      * and refuses to preview/commit until the clip is reselected. */
     clipId: string;
   } | null;
+  /** AVEP-3-I3 — resolved camera request: the ORDERED plan of
+   * governed camera commands produced by the bounded camera grammar —
+   * each step previews + commits separately, strictly in order; the
+   * ops/assign steps' camera id resolves after create commits. */
+  cameraRequest: {
+    label: string;
+    /** staged camera.ops ops for the camera.ops step. */
+    ops: Record<string, unknown>[];
+    /** assignment scope for the final step (null = none). */
+    assign: "shot" | "fallback" | null;
+    stepLabels: string[];
+    /** governed command per step — parallels stepLabels exactly. */
+    stepCommands: string[];
+    /** index of the next uncommitted step (0..stepLabels.length). */
+    stepIndex: number;
+    /** camera id produced by the create step (null = existing target). */
+    createdCameraId: string | null;
+    /** existing camera targeted by ops/assign (no create step). */
+    targetCameraId: string | null;
+    /** name carried by the create step (resolves createdCameraId). */
+    newCameraName: string | null;
+    /** the clip/shot context the plan was pinned to. */
+    clipId: string | null;
+    shotId: string | null;
+  } | null;
   note: string | null;
 }
 export const EMPTY_ASSISTANT_SESSION: AssistantSession = {
   recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
   graphRequest: null, presetRequest: null, spatialRequest: null,
+  cameraRequest: null,
   note: null,
 };
 

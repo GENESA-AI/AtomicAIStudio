@@ -1,0 +1,1686 @@
+{
+ "version": "cameravec/v1",
+ "note": "Shared AVEP-3-I3 backend/frontend camera conformance vectors. Expected values are produced by independent reference methods \u2014 never by either implementation under test.",
+ "declared_tolerances": {
+  "param_abs": 1e-06,
+  "param_rel": 1e-09,
+  "matrix_abs": 1e-06,
+  "matrix_rel": 1e-09,
+  "angular_deg_abs": 1e-06
+ },
+ "reference_methods": {
+  "matrix": "closed-form C + z\u00b7R(\u2212\u03b8)\u00b7(p\u2212P) + z\u00b7(P\u2212L)",
+  "corners": "hand-rolled inverse-affine pullback",
+  "params_eval": "independent hold/linear/clamp channel eval",
+  "path_effect": "two-node line lerp + atan2 tangent"
+ },
+ "cases": [
+  {
+   "kind": "matrix",
+   "name": "neutral",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    1.0,
+    0.0,
+    0.0,
+    -0.0,
+    1.0,
+    0.0
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "neutral",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     1920.0,
+     0.0
+    ],
+    [
+     1920.0,
+     1080.0
+    ],
+    [
+     0.0,
+     1080.0
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "translate",
+   "params": {
+    "cx": 120.0,
+    "cy": -40.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    1.0,
+    0.0,
+    -120.0,
+    -0.0,
+    1.0,
+    40.0
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "translate",
+   "params": {
+    "cx": 120.0,
+    "cy": -40.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     120.0,
+     -40.0
+    ],
+    [
+     2040.0,
+     -40.0
+    ],
+    [
+     2040.0,
+     1040.0
+    ],
+    [
+     120.0,
+     1040.0
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "zoom-in",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 2.5,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    2.5,
+    0.0,
+    -1440.0,
+    -0.0,
+    2.5,
+    -810.0
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "zoom-in",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 2.5,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     576.0,
+     324.0
+    ],
+    [
+     1344.0,
+     324.0
+    ],
+    [
+     1344.0,
+     756.0
+    ],
+    [
+     576.0,
+     756.0
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "zoom-out",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 0.5,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    0.5,
+    0.0,
+    480.0,
+    -0.0,
+    0.5,
+    270.0
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "zoom-out",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 0.5,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     -960.0,
+     -540.0
+    ],
+    [
+     2880.0,
+     -540.0
+    ],
+    [
+     2880.0,
+     1620.0
+    ],
+    [
+     -960.0,
+     1620.0
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "rotate-30",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 30.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    0.8660254037844387,
+    0.49999999999999994,
+    -141.38438763306112,
+    -0.49999999999999994,
+    0.8660254037844387,
+    552.3462819564031
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "rotate-30",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 30.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     398.6156123669389,
+     -407.6537180435969
+    ],
+    [
+     2061.384387633061,
+     552.346281956403
+    ],
+    [
+     1521.3843876330611,
+     1487.6537180435969
+    ],
+    [
+     -141.384387633061,
+     527.6537180435969
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "rotate-neg",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": -15.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    0.9659258262890683,
+    -0.25881904510252074,
+    172.4734911178556,
+    0.25881904510252074,
+    0.9659258262890683,
+    -230.06622949451685
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "rotate-neg",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": -15.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     -107.0510775928667,
+     266.8663371023231
+    ],
+    [
+     1747.5265088821445,
+     -230.06622949451673
+    ],
+    [
+     2027.0510775928672,
+     813.133662897677
+    ],
+    [
+     172.4734911178557,
+     1310.0662294945168
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "anchor",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 45.0,
+    "anchor_x": 50.0,
+    "anchor_y": -20.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    0.7071067811865476,
+    0.7071067811865476,
+    -71.87337521541781,
+    -0.7071067811865476,
+    0.7071067811865476,
+    866.4823227814084
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "anchor",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 45.0,
+    "anchor_x": 50.0,
+    "anchor_y": -20.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     663.5176772185918,
+     -561.8733752154177
+    ],
+    [
+     2021.1626970967627,
+     795.7716446627534
+    ],
+    [
+     1257.4873734152916,
+     1559.4469683442248
+    ],
+    [
+     -100.15764646287948,
+     201.80194846605355
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "all",
+   "params": {
+    "cx": -80.0,
+    "cy": 60.0,
+    "zoom": 1.8,
+    "rotation_deg": 12.5,
+    "anchor_x": 10.0,
+    "anchor_y": -30.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    1.75733281281588,
+    0.3895913050885852,
+    -808.0932473066268,
+    -0.3895913050885852,
+    1.75733281281588,
+    -168.94344177621076
+   ]
+  },
+  {
+   "kind": "corners",
+   "name": "all",
+   "params": {
+    "cx": -80.0,
+    "cy": 60.0,
+    "zoom": 1.8,
+    "rotation_deg": 12.5,
+    "anchor_x": 10.0,
+    "anchor_y": -30.0
+   },
+   "comp": [
+    1920.0,
+    1080.0
+   ],
+   "expected": [
+    [
+     417.9845318947906,
+     188.80122117124873
+    ],
+    [
+     1459.366939489386,
+     419.6701427052251
+    ],
+    [
+     1329.5031711265242,
+     1005.447746977185
+    ],
+    [
+     288.1207635319289,
+     774.5788254432086
+    ]
+   ]
+  },
+  {
+   "kind": "matrix",
+   "name": "aspect-4x3",
+   "params": {
+    "cx": 25.0,
+    "cy": 0.0,
+    "zoom": 1.4,
+    "rotation_deg": 10.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "comp": [
+    1440.0,
+    1080.0
+   ],
+   "expected": [
+    1.378730854217091,
+    0.24310744873370244,
+    -438.43250870793236,
+    -0.24310744873370244,
+    1.378730854217091,
+    -23.399611970620867
+   ]
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 0,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 5,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.2083333333333333,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 12,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.5,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 24,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 2.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 48,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 3.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "linear-zoom",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 48,
+        "value": 3.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 60,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 3.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 0,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 5,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 12,
+   "expected": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 24,
+   "expected": {
+    "cx": 100.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 48,
+   "expected": {
+    "cx": 100.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "hold-cx",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "hold"
+       },
+       {
+        "id": "k1",
+        "frame": 24,
+        "value": 100.0,
+        "interp": "hold"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 60,
+   "expected": {
+    "cx": 100.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 0,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 5,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 12,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 1.2,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 24,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 2.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 48,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 2.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "static-mixed",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cy": {
+      "static_value": -55.0,
+      "keys": [],
+      "enabled": true
+     },
+     "zoom": {
+      "static_value": null,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 10,
+        "value": 1.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 20,
+        "value": 2.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": true
+     }
+    },
+    "path": null
+   },
+   "frame": 60,
+   "expected": {
+    "cx": 0.0,
+    "cy": -55.0,
+    "zoom": 2.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 0,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 5,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 12,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 24,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 48,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "params_eval",
+   "name": "disabled-channel",
+   "spec": {
+    "version": 1,
+    "channels": {
+     "cx": {
+      "static_value": 42.0,
+      "keys": [
+       {
+        "id": "k0",
+        "frame": 0,
+        "value": 0.0,
+        "interp": "linear"
+       },
+       {
+        "id": "k1",
+        "frame": 10,
+        "value": 500.0,
+        "interp": "linear"
+       }
+      ],
+      "enabled": false
+     }
+    },
+    "path": null
+   },
+   "frame": 60,
+   "expected": {
+    "cx": 42.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   }
+  },
+  {
+   "kind": "camera_eval",
+   "name": "path-static-mid",
+   "spec": {
+    "version": 1,
+    "channels": {},
+    "path": {
+     "version": 1,
+     "path_id": "p",
+     "enabled": true,
+     "mode": "parametric",
+     "direction": "forward",
+     "orientation": "none",
+     "orientation_offset_deg": 0.0,
+     "time_domain": "clip_local",
+     "origin_tl_frames": 0,
+     "static_progress": 0.25,
+     "keys": []
+    }
+   },
+   "frame": 12,
+   "path": {
+    "version": 1,
+    "closed": false,
+    "nodes": [
+     {
+      "id": "n1",
+      "x": 100.0,
+      "y": 200.0
+     },
+     {
+      "id": "n2",
+      "x": 500.0,
+      "y": 80.0
+     }
+    ],
+    "segments": [
+     {
+      "id": "s1",
+      "kind": "linear"
+     }
+    ]
+   },
+   "expected": {
+    "params": {
+     "cx": 100.0,
+     "cy": -30.0,
+     "zoom": 1.0,
+     "rotation_deg": 0.0,
+     "anchor_x": 0.0,
+     "anchor_y": 0.0
+    },
+    "path": {
+     "u": 0.25,
+     "progress": 0.25,
+     "dx": 100.0,
+     "dy": -30.0,
+     "rotation_delta_deg": 0.0
+    }
+   }
+  },
+  {
+   "kind": "camera_eval",
+   "name": "path-keys-lerp",
+   "spec": {
+    "version": 1,
+    "channels": {},
+    "path": {
+     "version": 1,
+     "path_id": "p",
+     "enabled": true,
+     "mode": "parametric",
+     "direction": "forward",
+     "orientation": "none",
+     "orientation_offset_deg": 0.0,
+     "time_domain": "clip_local",
+     "origin_tl_frames": 0,
+     "static_progress": null,
+     "keys": [
+      {
+       "id": "k0",
+       "frame": 0,
+       "value": 0.0,
+       "interp": "linear"
+      },
+      {
+       "id": "k1",
+       "frame": 40,
+       "value": 1.0,
+       "interp": "linear"
+      }
+     ]
+    }
+   },
+   "frame": 10,
+   "path": {
+    "version": 1,
+    "closed": false,
+    "nodes": [
+     {
+      "id": "n1",
+      "x": 100.0,
+      "y": 200.0
+     },
+     {
+      "id": "n2",
+      "x": 500.0,
+      "y": 80.0
+     }
+    ],
+    "segments": [
+     {
+      "id": "s1",
+      "kind": "linear"
+     }
+    ]
+   },
+   "expected": {
+    "params": {
+     "cx": 100.0,
+     "cy": -30.0,
+     "zoom": 1.0,
+     "rotation_deg": 0.0,
+     "anchor_x": 0.0,
+     "anchor_y": 0.0
+    },
+    "path": {
+     "u": 0.25,
+     "progress": 0.25,
+     "dx": 100.0,
+     "dy": -30.0,
+     "rotation_delta_deg": 0.0
+    }
+   }
+  },
+  {
+   "kind": "camera_eval",
+   "name": "path-tangent",
+   "spec": {
+    "version": 1,
+    "channels": {},
+    "path": {
+     "version": 1,
+     "path_id": "p",
+     "enabled": true,
+     "mode": "parametric",
+     "direction": "forward",
+     "orientation": "tangent",
+     "orientation_offset_deg": 90.0,
+     "time_domain": "clip_local",
+     "origin_tl_frames": 0,
+     "static_progress": 0.5,
+     "keys": []
+    }
+   },
+   "frame": 0,
+   "path": {
+    "version": 1,
+    "closed": false,
+    "nodes": [
+     {
+      "id": "n1",
+      "x": 100.0,
+      "y": 200.0
+     },
+     {
+      "id": "n2",
+      "x": 500.0,
+      "y": 80.0
+     }
+    ],
+    "segments": [
+     {
+      "id": "s1",
+      "kind": "linear"
+     }
+    ]
+   },
+   "expected": {
+    "params": {
+     "cx": 200.0,
+     "cy": -60.0,
+     "zoom": 1.0,
+     "rotation_deg": 73.30075576600638,
+     "anchor_x": 0.0,
+     "anchor_y": 0.0
+    },
+    "path": {
+     "u": 0.5,
+     "progress": 0.5,
+     "dx": 200.0,
+     "dy": -60.0,
+     "rotation_delta_deg": 73.30075576600638
+    }
+   }
+  },
+  {
+   "kind": "neutral",
+   "name": "neutral-yes",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "expected": true
+  },
+  {
+   "kind": "neutral",
+   "name": "neutral-tiny",
+   "params": {
+    "cx": 1e-07,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "expected": true
+  },
+  {
+   "kind": "neutral",
+   "name": "neutral-zoom",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0000005,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "expected": true
+  },
+  {
+   "kind": "neutral",
+   "name": "neutral-no",
+   "params": {
+    "cx": 0.01,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "expected": false
+  },
+  {
+   "kind": "neutral",
+   "name": "neutral-rot",
+   "params": {
+    "cx": 0.0,
+    "cy": 0.0,
+    "zoom": 1.0,
+    "rotation_deg": 0.5,
+    "anchor_x": 0.0,
+    "anchor_y": 0.0
+   },
+   "expected": false
+  }
+ ]
+}

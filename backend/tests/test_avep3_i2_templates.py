@@ -146,9 +146,10 @@ def test_template_project_duplicate(client):
     assert t2[0]["provenance"]["duplicated_from"] == tid
 
 
-def test_v10_application_refuses_v11_package(client):
-    """A v10 reader refuses a v11 package at the manifest gate — no
-    silent template-data loss on downgrade-incompatible packages."""
+def test_v10_application_refuses_current_package(client):
+    """A v10 reader refuses a current-format package at the manifest
+    gate — no silent entity-data loss on downgrade-incompatible
+    packages (v11 at AVEP-3-I2; v12 since AVEP-3-I3)."""
     from app.domain import backup
     pid = make_project(client)["id"]
     _create(client, pid, "T")
@@ -157,20 +158,21 @@ def test_v10_application_refuses_v11_package(client):
     done = wait_for_job(client, pid, job["id"], timeout=120)
     assert done["status"] == "succeeded", done.get("error")
     pkg = done["result_json"]["package_path"]
-    assert backup.FORMAT_VERSION == 11
-    # a v10 reader refuses the v11 manifest synchronously
+    assert backup.FORMAT_VERSION == 12
+    # a v10 reader refuses the current manifest synchronously
     from unittest.mock import patch
     with patch.object(backup, "FORMAT_VERSION", 10):
         bad = client.post("/api/packages/import",
                           json={"package_path": str(pkg)})
-    assert bad.status_code == 422 and "format_version 11" in bad.text
+    assert bad.status_code == 422 and "format_version 12" in bad.text
 
 
-def test_v11_reader_accepts_v10_package(client, tmp_path):
-    """A v11 reader accepts a valid v10 package with legacy defaults —
-    the new spatial_templates table simply has no rows to restore
-    (import reads entities.get(key, [])). The v11→v10 direction stays
-    refused; only forward reading is supported."""
+def test_current_reader_accepts_v10_package(client, tmp_path):
+    """A current reader accepts a valid v10 package with legacy
+    defaults — the newer entity tables (spatial_templates, cameras,
+    camera_assignments) simply have no rows to restore
+    (import reads entities.get(key, [])). The current→v10 direction
+    stays refused; only forward reading is supported."""
     pid = make_project(client)["id"]
     _create(client, pid, "T")
     _commit(client, pid, "backup.export", {"kind": "backup"})
@@ -181,10 +183,11 @@ def test_v11_reader_accepts_v10_package(client, tmp_path):
         manifest = json.loads(zf.read("manifest.json"))
 
     # Synthesize the package a v10 exporter would have produced: same
-    # entities minus the (then nonexistent) spatial_templates section.
+    # entities minus the (then nonexistent) newer sections.
     v10 = tmp_path / "v10-pkg.atomicpkg"
     manifest["format_version"] = 10
-    manifest["entities"].pop("spatial_templates", None)
+    for k in ("spatial_templates", "cameras", "camera_assignments"):
+        manifest["entities"].pop(k, None)
     with zipfile.ZipFile(pkg) as zin, \
             zipfile.ZipFile(v10, "w", zipfile.ZIP_DEFLATED) as zout:
         zout.writestr("manifest.json", json.dumps(manifest))

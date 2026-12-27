@@ -1,0 +1,104 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 64454
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:64454
+[2] fixture — project + tiny mp4 + clip + DISABLED camera + path
+   OK — fixture: project 216b3cfb-57ac-4c75-97f1-79f29a5f8980, clip + camera 'i3cam' (disabled) + path 'i3path'
+[3] navigate — Animation workspace → I3TL → clip → select camera
+   OK — camera selected in the panel's library select: OK
+[4] A — panel mounted: library, 6-param inspector, schematic viewport
+   OK — camera-panel + viewport + frame rect + look-at rendered: OK
+   OK — all six canonical param rows render: OK
+   OK — readout discloses schematic (not rendered output): OK
+   OK — neutral identity readout at fixture state: OK
+   OK — handles located (rotate + zoom): OK
+   … post-check state: err=null issue=null
+[5] B — pan drag commits cx/cy once; committed doc untouched mid-gesture
+   OK — panel idle before the gesture: OK
+   OK — press point lands inside the viewport: OK
+   OK — gesture readout live mid-drag (pending state): OK
+   OK — committed doc untouched mid-gesture (rev still rev0): OK
+   … expected Δcomp 394.4,-253.6 · committed cx 392.43364485981306 cy -251.9376156077804 (from 0,0)
+   OK — cx/cy moved by the independently-derived comp delta: OK
+   OK — exactly one governed commit: OK
+   … post-check state: err=null issue=null
+[6] C — rotate-handle sweep commits ~+90° rotation
+   OK — panel idle before the gesture: OK
+   … rotation committed at 90.06881813439581° (sweep -90°→0° about look-at)
+   OK — rotation_deg committed ≈ +90°: OK
+   OK — one governed commit: OK
+   … post-check state: err=null issue=null
+[7] D — zoom-handle drag commits once; wheel debounces to one commit
+   OK — panel idle before the gesture: OK
+   … zoom-handle: 1 → 1.3719976824226137 (rev 3→4)
+   OK — vertical drag committed a zoom-in: OK
+   OK — one governed commit: OK
+   … wheel: 1.3719976824226137 → 1.5844983203628875 (rev 4→5)
+   OK — wheel zoom committed once after the debounce: OK
+   … post-check state: err=null issue=null
+[8] E — pointer capture: release OUTSIDE the canvas still commits
+   OK — panel idle before the gesture: OK
+   OK — press point inside the canvas: OK
+   OK — drag begun inside + released outside still committed: OK
+   … post-check state: err=null issue=null
+[9] F — inspector: Set commits cam.static; Key commits key.set at the playhead
+   OK — anchor_x field accepts a value: OK
+   OK — Set button clicked: OK
+   OK — cam.static committed anchor_x=12: OK
+   OK — anchor_y field accepts a value: OK
+   OK — Key button clicked: OK
+   OK — key.set committed — one key on anchor_y: OK
+   OK — key badge surfaces on the keyed row: OK
+   … post-check state: err=null issue=null
+[10] G — Escape cancels the gesture; nothing commits
+   OK — panel idle before the gesture: OK
+   OK — Escape cancelled — cx unchanged, revision unchanged: OK
+   OK — honest cancellation surfaced: OK
+   … post-check state: err=null issue=camera gesture cancelled — nothing committed
+[11] K — path bind → enable → unbind through the embedded controls
+   OK — path select lists i3path: OK
+   OK — Bind path (disabled) clicked: OK
+   … pathState after bind: Bound to i3path · disabled · parametric · forward
+   OK — binding staged disabled — state discloses path + mode: OK
+   OK — spec embeds a disabled spatialbind/v1 doc: OK
+   OK — Enable path clicked: OK
+   OK — path.enable committed: OK
+   OK — UI discloses enabled binding: OK
+   OK — Unbind clicked: OK
+   OK — binding removed — spec.path null, path row kept: OK
+   … post-check state: err=null issue=camera gesture cancelled — nothing committed
+[12] H — governed bridge: stale pinned revision refuses honestly
+   OK — panel idle before the stale-pin bump: OK
+   OK — gesture actually engaged mid-drag: FAIL
+   OK — H — governed bridge: stale pinned revision refuses honestly — FAIL: assert: gesture actually engaged mid-drag
+   … post-check state: err=null issue=camera gesture cancelled — nothing committed
+[13] I — fallback assignment + enable through the desktop UI
+   OK — panel idle before assignment: OK
+   OK — Set fallback button clicked: OK
+   OK — assign-state names the fallback camera: FAIL
+   OK — I — fallback assignment + enable through the desktop UI — FAIL: assert: assign-state names the fallback camera
+   … post-check state: err=The project changed in another window — it has been refreshed; try the action again. (409: {"detail":"revision conflict: expected 15, current 16"}) issue=camera gesture cancelled — nothing committed
+[14] J — delete proposal lifecycle: cancel, restage, assigned refusal, unassign, apply
+   OK — panel idle before delete flow: OK
+   OK — Delete… clicked: OK
+   OK — delete preview staged a governed proposal: OK
+   OK — Cancel returned to idle (no commit): OK
+   OK — Delete… re-opened: OK
+   OK — proposal re-staged: OK
+   OK — Apply delete clicked: OK
+   … delete refusal surfaced: null
+   OK — assigned-camera delete refused at governed commit: FAIL
+   OK — J — delete proposal lifecycle: cancel, restage, assigned refusal, unassign, apply — FAIL: assert: assigned-camera delete refused at governed commit
+   … post-check state: err=null issue=camera gesture cancelled — nothing committed
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS A — panel mounted: library, 6-param inspector, schematic viewport
+  PASS B — pan drag commits cx/cy once; committed doc untouched mid-gesture
+  PASS C — rotate-handle sweep commits ~+90° rotation
+  PASS D — zoom-handle drag commits once; wheel debounces to one commit
+  PASS E — pointer capture: release OUTSIDE the canvas still commits
+  PASS F — inspector: Set commits cam.static; Key commits key.set at the playhead
+  PASS G — Escape cancels the gesture; nothing commits
+  PASS K — path bind → enable → unbind through the embedded controls
+  FAIL H — governed bridge: stale pinned revision refuses honestly — assert: gesture actually engaged mid-drag
+  FAIL I — fallback assignment + enable through the desktop UI — assert: assign-state names the fallback camera
+  FAIL J — delete proposal lifecycle: cancel, restage, assigned refusal, unassign, apply — assert: assigned-camera delete refused at governed commit

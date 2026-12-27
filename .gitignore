@@ -61,3 +61,5 @@ docs/n3d-evidence/pre-n3-data/
 docs/p1i12-evidence/media/
 backend/data-app/
 backend/data-i12/
+# I3 app-run data (local dev)
+docs/i3-evidence/apprun*/

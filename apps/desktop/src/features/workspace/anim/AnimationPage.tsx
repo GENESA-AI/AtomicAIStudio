@@ -27,6 +27,7 @@ import { GraphKeyPanel } from "./GraphKeyPanel";
 import { AnimOpsPanel } from "./AnimOpsPanel";
 import { PresetLibrary } from "./PresetLibrary";
 import { SpatialPanel } from "./SpatialPanel";
+import { CameraPanel } from "./CameraPanel";
 import { TransformInspector } from "./TransformInspector";
 import { PreviewPlayer } from "../preview/PreviewPlayer";
 
@@ -821,6 +822,14 @@ function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
           path/binding controls + honest enabled-refusal status. The
           graphical editor remains AVEP-3-I2. */}
       <SpatialPanel clip={clip} detail={detail} clipLocal={clipLocal}
+        busy={busy} onChanged={onChanged} />
+
+      {/* AVEP-3-I3 — the 2D composition-space virtual camera:
+          governed library + inspector + schematic interactive
+          viewport + shot/fallback assignment. An enabled committed
+          camera refuses preview/export until I5 — surfaced, never
+          hidden. */}
+      <CameraPanel clip={clip} detail={detail} clipLocal={clipLocal}
         busy={busy} onChanged={onChanged} />
 
       {selChan && selKeyData && (

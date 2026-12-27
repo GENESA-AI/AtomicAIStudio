@@ -1,0 +1,39 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 53317
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:53317
+[2] fixture — project + tiny mp4 + clip + DISABLED camera + path
+   OK — fixture: project 7ce1ddc4-983c-4ff8-b37a-c17190214795, clip + camera 'i3cam' (disabled) + path 'i3path'
+[3] navigate — Animation workspace → I3TL → clip → select camera
+   OK — camera selected in the panel's library select: OK
+   … focused execution: A+E+K+I only
+[4] A — panel mounted: library, 6-param inspector, schematic viewport
+   OK — camera-panel + viewport + frame rect + look-at rendered: OK
+   OK — all six canonical param rows render: OK
+   OK — readout discloses schematic (not rendered output): OK
+   OK — neutral identity readout at fixture state: OK
+   OK — handles located (rotate + zoom): OK
+   … post-check state: err=null issue=null
+[5] E — pointer capture: release OUTSIDE the canvas still commits
+   OK — press point inside the canvas: OK
+   OK — drag begun inside + released outside still committed: OK
+   … post-check state: err=null issue=null
+[6] K — path bind → enable → unbind through the embedded controls
+   OK — path select lists i3path: OK
+   OK — Bind path (disabled) clicked: OK
+   … pathState after bind: Bound to i3path · enabled · parametric · forward
+   OK — binding staged disabled — state discloses path + mode: FAIL
+   OK — K — path bind → enable → unbind through the embedded controls — FAIL: assert: binding staged disabled — state discloses path + mode
+   … post-check state: err=null issue=null
+[7] I — fallback assignment + enable through the desktop UI
+   OK — Set fallback button clicked: OK
+   OK — assign-state names the fallback camera: OK
+   OK — clip resolves the fallback camera (source=timeline): OK
+   OK — enable toggle clicked: OK
+   OK — enable committed + refusal disclosure surfaces: OK
+   … post-check state: err=null issue=null
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS A — panel mounted: library, 6-param inspector, schematic viewport
+  PASS E — pointer capture: release OUTSIDE the canvas still commits
+  FAIL K — path bind → enable → unbind through the embedded controls — assert: binding staged disabled — state discloses path + mode
+  PASS I — fallback assignment + enable through the desktop UI

@@ -98,6 +98,16 @@ class TimelineExportAdapter:
                         "rendering is AVEP-3-I5 scope; disable or "
                         "unbind before export")
                     break
+                # AVEP-3-I3 — same surface for a committed ENABLED
+                # resolved camera (disabled/unassigned is inert).
+                cb = ((c.get("camera") or {}).get("camera")) or {}
+                if cb.get("enabled"):
+                    errs.append(
+                        f"clip {c['clip_id']}: an enabled camera "
+                        f"('{cb.get('id')}') is committed — camera "
+                        "rendering is AVEP-3-I5 scope; disable the "
+                        "camera or unassign it before export")
+                    break
         if not errs and fmt == "ade-edl/2":
             try:
                 plan = tx.composite_plan(edl, {})
@@ -202,6 +212,16 @@ class TimelineExportAdapter:
                     "committed — spatial motion rendering is "
                     "AVEP-3-I5 scope; disable or unbind the "
                     "binding before export")
+            # AVEP-3-I3 — committed ENABLED camera resolution refuses
+            # likewise on every render path; disabled/unassigned is
+            # inert and exports normally.
+            _cb = ((c.get("camera") or {}).get("camera")) or {}
+            if _cb.get("enabled"):
+                raise ValueError(
+                    f"clip {c['clip_id']}: an enabled camera "
+                    f"('{_cb.get('id')}') is committed — camera "
+                    "rendering is AVEP-3-I5 scope; disable the "
+                    "camera or unassign it before export")
         yield {"progress": 0.05, "stage": "resolving sources"}
 
         with self._sf() as s:

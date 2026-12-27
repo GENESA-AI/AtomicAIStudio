@@ -38,6 +38,8 @@ from app.db.models import (
     Asset,
     AssetFile,
     AssetVersion,
+    Camera,
+    CameraAssignment,
     Character,
     DialogueSegment,
     EntityAssetLink,
@@ -81,8 +83,11 @@ from app.domain.storage import iter_chunks
 # spatial_templates (AVEP-3-I2 — durable user spatial-template
 # definitions round-trip with identity remapping; shared templates
 # are global, never packaged; built-in recipes are frontend code).
+# v12 adds cameras + camera_assignments (AVEP-3-I3 — canonical camera
+# definitions and shot-level activations round-trip with identity
+# remapping; camera data is never silently omitted from packages).
 # Older packages still import — missing sections restore as empty.
-FORMAT_VERSION = 11
+FORMAT_VERSION = 12
 # Iteration order is the restore order — dependencies come first
 # (assets are restored separately BEFORE this loop because
 # shots.thumbnail_asset_id and entity_assets.asset_id point at them).
@@ -129,6 +134,11 @@ ENTITY_TABLES = {
     # shared templates (project_id NULL) are global and never packaged;
     # provenance path refs are historical attribution, not live FKs.
     "spatial_templates": SpatialTemplate,
+    # AVEP-3-I3 — cameras are project entities whose specs may embed a
+    # spatial-path reference (remapped on import); assignments bind
+    # timeline + shot + camera — all restored above.
+    "cameras": Camera,
+    "camera_assignments": CameraAssignment,
     # I4 — project-scoped preset definitions. The template is opaque
     # validated JSON; provenance clip/entity refs are historical
     # attribution, not live FKs. Shared presets (project_id NULL) are
@@ -630,6 +640,20 @@ def import_package(
                         # was archived after apply — SET NULL keeps the
                         # clip usable in the restored project.
                         pass
+                    if key == "cameras":
+                        # AVEP-3-I3 — the embedded path-binding ref
+                        # inside spec_json must remap like the column
+                        # refs _remap_ids already rewrote. A dangling
+                        # ref survives as-is (resolution treats it
+                        # as inert — never silently fabricated).
+                        try:
+                            spec = json.loads(row.get("spec_json") or "{}")
+                        except (TypeError, ValueError):
+                            spec = {}
+                        pb = spec.get("path")
+                        if isinstance(pb, dict) and pb.get("path_id") in id_map:
+                            pb["path_id"] = id_map[pb["path_id"]]
+                            row["spec_json"] = json.dumps(spec, sort_keys=True)
                     if key == "assembly_items":
                         # item_key is a composite 'kind:source_id' —
                         # _remap_ids can't rewrite it, so rebuild from

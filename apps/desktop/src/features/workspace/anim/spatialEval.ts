@@ -357,11 +357,16 @@ export function tangentDegAt(d: SpatialPathDoc, i: number,
 
 /* ── Binding evaluation (spatialbind/v1) ─────────────────────────── */
 
+/** Progress-key input — persisted binding keys carry their backend
+ *  ids; staged/provisional keys (e.g. a camera's embedded binding)
+ *  may be id-less. */
+export type ProgressKeyInput = { id?: string | null; frame: number;
+  value: number; interp?: string; curve?: Keyframe["curve"] };
+
 /** The binding's progress channel as a contract Channel on the [0,1]
  *  carrier — identical bound semantics to PARAMS.opacity. */
 const progressChannel = (
-  keys: readonly { id?: string | null; frame: number; value: number;
-                   interp?: string; curve?: Keyframe["curve"] }[],
+  keys: readonly ProgressKeyInput[],
   staticProgress: number | null | undefined,
   timeDomain: string,
 ): Channel => makeChannel(
@@ -375,8 +380,10 @@ const progressChannel = (
 
 /** Progress ∈ [0,1] at a stored channel frame — canonical evaluate()
  *  semantics; empty channel → static_progress ?? 0.0. */
-export function evalProgress(b: Pick<SpatialBindingRow,
-  "keys" | "static_progress" | "time_domain">,
+export function evalProgress(
+  b: Omit<Pick<SpatialBindingRow, "keys" | "static_progress" |
+               "time_domain">, "keys"> &
+     { keys: readonly ProgressKeyInput[] },
   channelFrame: number): number {
   return evaluate(
     progressChannel(b.keys, b.static_progress, b.time_domain),
@@ -400,9 +407,10 @@ const uRef = (direction: string): number =>
  *  effect shape as spatial.eval_binding. */
 export function evalBinding(
   d: SpatialPathDoc,
-  b: Pick<SpatialBindingRow, "keys" | "static_progress" |
-         "time_domain" | "mode" | "direction" | "orientation" |
-         "orientation_offset_deg">,
+  b: Omit<Pick<SpatialBindingRow, "keys" | "static_progress" |
+               "time_domain" | "mode" | "direction" | "orientation" |
+               "orientation_offset_deg">, "keys"> &
+     { keys: readonly ProgressKeyInput[] },
   channelFrame: number,
 ): BindingEval {
   const p = evalProgress(b, channelFrame);

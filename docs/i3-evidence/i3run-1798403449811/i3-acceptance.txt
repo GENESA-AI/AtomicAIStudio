@@ -1,0 +1,53 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 64454
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:64454
+[2] fixture — project + tiny mp4 + clip + DISABLED camera + path
+   OK — fixture: project aecce880-1495-4e27-a8cf-e648f0d05146, clip + camera 'i3cam' (disabled) + path 'i3path'
+[3] navigate — Animation workspace → I3TL → clip → select camera
+   OK — camera selected in the panel's library select: OK
+   … focused execution: H+I+J only
+[4] H — governed bridge: stale pinned revision refuses honestly
+   OK — panel idle before the stale-pin bump: OK
+   OK — press point lands inside the canvas: OK
+   OK — gesture actually engaged mid-drag: OK
+   OK — stale pinned commit refused — honest error surfaced: OK
+   … error text: The project changed in another window — it has been refreshed; try the action again. (409: {"detail":"revision conflict: expected 5, current 6"})
+   OK — the refused drag did NOT commit: OK
+   OK — panel idle before the recovery gesture: OK
+   OK — recovery press point lands inside the canvas: OK
+   OK — panel re-synced — post-refusal gesture commits: OK
+   … post-check state: err=null issue=null
+[5] I — fallback assignment + enable through the desktop UI
+   OK — panel idle before assignment: OK
+   OK — Set fallback button clicked: OK
+   OK — assign-state names the fallback camera: OK
+   OK — panel idle before enable: OK
+   OK — clip resolves the fallback camera (source=timeline): OK
+   OK — enable toggle clicked: OK
+   OK — enable committed + refusal disclosure surfaces: OK
+   … post-check state: err=null issue=null
+[6] J — delete proposal lifecycle: cancel, restage, assigned refusal, unassign, apply
+   OK — panel idle before delete flow: OK
+   OK — Delete… clicked: OK
+   OK — delete preview staged a governed proposal: OK
+   OK — Cancel returned to idle (no commit): OK
+   OK — Delete… re-opened: OK
+   OK — proposal re-staged: OK
+   OK — Apply delete clicked: OK
+   … delete refusal surfaced: 422: {"detail":"camera '6589e4eb-d371-470d-a05c-b905fd1955f0' is assigned on 1 timeline(s) — unassign before deleting"}
+   OK — assigned-camera delete refused at governed commit: OK
+   OK — refused delete kept the camera row: OK
+   OK — panel idle before unassign: OK
+   OK — Clear fallback clicked: OK
+   OK — fallback cleared: OK
+   OK — panel idle before re-delete: OK
+   OK — Delete… opened for the unassigned camera: OK
+   OK — proposal staged: OK
+   OK — Apply delete clicked: OK
+   OK — camera row actually deleted: OK
+   … post-check state: err=null issue=null
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS H — governed bridge: stale pinned revision refuses honestly
+  PASS I — fallback assignment + enable through the desktop UI
+  PASS J — delete proposal lifecycle: cancel, restage, assigned refusal, unassign, apply
