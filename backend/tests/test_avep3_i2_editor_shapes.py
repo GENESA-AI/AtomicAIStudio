@@ -119,13 +119,19 @@ def test_decasteljau_split_doc_equivalence():
              "c2": {"x": r2[0], "y": r2[1]}}]})
 
     split_geo = json.loads(S.geometry_json_text(split))
+    observed = 0.0
     for k in range(33):
         u = k / 32
         want = S.seg_point(p0, c1, c2, p3, "cubic", u)
         got = (_seg_eval(split_geo, 0, u / t) if u <= t
                else _seg_eval(split_geo, 1, (u - t) / (1 - t)))
-        assert abs(got[0] - want[0]) <= 1e-9
-        assert abs(got[1] - want[1]) <= 1e-9
+        observed = max(observed, abs(got[0] - want[0]),
+                       abs(got[1] - want[1]))
+    # Declared tolerance 1e-9 comp units; the observed max deviation is
+    # recorded in the assertion so the evidence carries a real number,
+    # not just a bound (I2-QM R06).
+    assert observed <= 1e-9, \
+        f"observed max subdivision error {observed:.3e} exceeds 1e-9"
 
 
 def test_assistant_plan_atomic_batch(client):
