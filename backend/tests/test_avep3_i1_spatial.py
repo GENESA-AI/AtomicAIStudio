@@ -835,7 +835,7 @@ def test_clip_move_preserves_binding(client):
 
 
 def test_migration_downgrade_scope(settings):
-    """R04 — alembic downgrade 0034→0033 drops ONLY the two spatial
+    """R04 — alembic downgrade head→0033 drops ONLY the I1/I2 spatial
     tables (declared lossy: spatial state cannot be represented in the
     predecessor schema); pre-existing tables and data survive; re-
     upgrade restores the spatial schema."""
@@ -849,17 +849,18 @@ def test_migration_downgrade_scope(settings):
     run_migrations(settings.db_url)
     engine = create_engine_for(settings.db_url)
     before = set(sa.inspect(engine).get_table_names())
-    assert {"spatial_paths", "spatial_bindings"} <= before
+    added = {"spatial_paths", "spatial_bindings", "spatial_templates"}
+    assert added <= before
     cfg = Config()
     cfg.set_main_option("script_location",
                         str(_alembic_script_location()))
     cfg.set_main_option("sqlalchemy.url", settings.db_url)
     alembic_command.downgrade(cfg, "0033_p3")
     names = set(sa.inspect(engine).get_table_names())
-    assert not ({"spatial_paths", "spatial_bindings"} & names)
-    assert before - {"spatial_paths", "spatial_bindings"} == names
+    assert not (added & names)
+    assert before - added == names
     alembic_command.upgrade(cfg, "head")
-    assert {"spatial_paths", "spatial_bindings"} <= set(
+    assert added <= set(
         sa.inspect(engine).get_table_names())
 
 
@@ -884,10 +885,11 @@ def test_v9_application_refuses_v10_package(
     job = wait_for_job(client, pid, r["job_id"], timeout=120)
     assert job["status"] == "succeeded", job.get("error")
     pkg = job["result_json"]["package_path"]
-    # simulate the v9 application: FORMAT_VERSION cap at 9 — the
-    # manifest gate refuses synchronously, never silently importing
+    # simulate an older application: FORMAT_VERSION cap below the
+    # package's — the manifest gate refuses synchronously, never
+    # silently importing
     monkeypatch.setattr(backup, "FORMAT_VERSION", 9)
     r = client.post("/api/packages/import",
                     json={"package_path": str(pkg)})
     assert r.status_code == 422
-    assert "format_version 10" in r.text
+    assert "format_version" in r.text

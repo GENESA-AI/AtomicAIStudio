@@ -166,6 +166,10 @@ SUPPORTED_COMMANDS = {
     "spatial.path.duplicate", "spatial.path.delete",
     "timeline.spatial.bind", "timeline.spatial.unbind",
     "timeline.spatial.update",
+    # AVEP-3-I2 — durable user spatial-template library (project/shared
+    # scope, own revision trail — same class as the preset library).
+    "spatial.template.create", "spatial.template.update",
+    "spatial.template.duplicate", "spatial.template.delete",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
 }
@@ -200,6 +204,11 @@ TIMELINE_SPATIAL_COMMANDS = {
 SPATIAL_PATH_COMMANDS = {
     "spatial.path.create", "spatial.path.update",
     "spatial.path.duplicate", "spatial.path.delete"}
+# Durable user spatial-template library commands (project entities with
+# shared scope — the same class as the anim preset library).
+SPATIAL_TEMPLATE_COMMANDS = {
+    "spatial.template.create", "spatial.template.update",
+    "spatial.template.duplicate", "spatial.template.delete"}
 GENERATION_COMMANDS = {"generate.image.mock", "generate.image",
                        "generate.image.persistent", "generate.video",
                        "generate.text.cloud", "generate.image.cloud",
@@ -486,6 +495,14 @@ def _summary(command_type: str, payload: dict) -> str:
         return "Duplicate spatial path"
     if command_type == "spatial.path.delete":
         return "Delete spatial path"
+    if command_type == "spatial.template.create":
+        return f"Save spatial template '{payload.get('name', '')}'"
+    if command_type == "spatial.template.update":
+        return "Update spatial template"
+    if command_type == "spatial.template.duplicate":
+        return "Duplicate spatial template into the library"
+    if command_type == "spatial.template.delete":
+        return "Delete spatial template from the library"
     if command_type.startswith("shot."):
         if command_type == "shot.create":
             return f"Create shot '{payload.get('title') or payload.get('shot_type', 'medium')}'"
@@ -2452,6 +2469,9 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
         _validate_anim_preset(session, project, command_type, payload)
     if command_type.startswith("spatial.path."):
         _validate_spatial_path(session, project, command_type, payload)
+    if command_type.startswith("spatial.template."):
+        _validate_spatial_template(session, project, command_type,
+                                   payload)
     return warnings
 
 
@@ -2508,6 +2528,65 @@ def _validate_spatial_path(session: Session, project: Project,
                 raise CommandError(422, str(exc)) from exc
         if payload.get("name") is None and payload.get("geometry") is None:
             raise CommandError(422, "nothing to update")
+
+
+def _validate_spatial_template(session: Session, project: Project,
+                               command_type: str, payload: dict) -> None:
+    """AVEP-3-I2 — shape + existence + revision pin for the durable
+    spatial-template library. Template-document deep validation runs
+    inside spatial_templates at commit so preview surfaces the same
+    refusal."""
+    from app.domain import spatial_templates as st
+    allowed = {
+        "spatial.template.create": {"name", "description", "scope",
+                                    "template", "provenance"},
+        "spatial.template.update": {"template_id", "name",
+                                    "description", "template",
+                                    "expected_template_revision"},
+        "spatial.template.duplicate": {"template_id", "name", "scope"},
+        "spatial.template.delete": {"template_id",
+                                    "expected_template_revision"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    if command_type == "spatial.template.create":
+        if not (payload.get("name") or "").strip():
+            raise CommandError(422, "template name is required")
+        try:
+            st.validate_template(payload.get("template"))
+        except st.AnimStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+        return
+    try:
+        row = st._require_user_row(session, project.id,
+                                 payload.get("template_id"))
+    except st.AnimStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+    except KeyError:
+        raise CommandError(
+            404, "spatial template not found in this project") from None
+    if command_type in ("spatial.template.update",
+                        "spatial.template.delete"):
+        pin = payload.get("expected_template_revision")
+        if pin is not None:
+            if not isinstance(pin, int) or isinstance(pin, bool):
+                raise CommandError(
+                    422, "expected_template_revision must be an "
+                         "integer")
+            if pin != row.revision:
+                raise CommandError(
+                    422, f"template revision conflict: expected {pin},"
+                         f" current {row.revision} — refresh and "
+                         "re-preview")
+    if (command_type == "spatial.template.update"
+            and payload.get("template") is not None):
+        try:
+            st.validate_template(payload["template"])
+        except st.AnimStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
 
 
 def _validate_anim_preset(session: Session, project: Project,
@@ -4516,6 +4595,13 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     _ss.remap_binding_paths(session, clone.id, _path_idmap)
     session.flush()
 
+    # AVEP-3-I2 — project-scoped durable spatial templates duplicate to
+    # fresh independent identities; shared templates are global,
+    # untouched.
+    from app.domain import spatial_templates as _st
+    _st.copy_project_templates(session, project.id, clone.id)
+    session.flush()
+
     session.add(
         AuditEvent(
             id=new_id(), project_id=clone.id, event_type="project.duplicated_from",
@@ -4594,6 +4680,33 @@ def _commit_spatial_path(session: Session, project: Project,
     except KeyError:
         raise CommandError(
             404, "spatial path not found in this project") from None
+
+
+def _commit_spatial_template(session: Session, project: Project,
+                             command: CreativeCommand, command_type: str,
+                             payload: dict, audit: dict) -> None:
+    """AVEP-3-I2 — governed durable spatial-template mutations inside
+    the same command transaction; failure rolls everything back."""
+    from app.domain import spatial_templates as st
+    try:
+        if command_type == "spatial.template.create":
+            out = st.create_template(session, project, payload)
+        else:
+            row = st._require_user_row(session, project.id,
+                                     payload.get("template_id"))
+            audit["before"]["template"] = st._row_state(row)
+            if command_type == "spatial.template.update":
+                out = st.update_template(session, project, payload)
+            elif command_type == "spatial.template.duplicate":
+                out = st.duplicate_template(session, project, payload)
+            else:  # spatial.template.delete
+                out = st.delete_template(session, project, payload)
+        audit["after"]["template"] = out
+    except st.AnimStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+    except KeyError:
+        raise CommandError(
+            404, "spatial template not found in this project") from None
 
 
 def _inspect_reference_image(session: Session, asset_id: str, storage) -> None:
@@ -6261,6 +6374,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("spatial.path."):
         _commit_spatial_path(session, project, command, command_type,
                              payload, audit)
+
+    elif command_type.startswith("spatial.template."):
+        _commit_spatial_template(session, project, command,
+                                 command_type, payload, audit)
 
     elif command_type == "asset.proxy.delete":
         # P-3 — governed deletion of derived proxies: lifecycle rows +

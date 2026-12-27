@@ -3679,6 +3679,31 @@ def get_spatial_path(path_id: str,
                                 "project") from None
 
 
+# ---------- spatial templates (AVEP-3-I2) ----------
+
+@api_router.get("/api/projects/{project_id}/spatial-templates")
+def list_spatial_templates(project: Project = Depends(get_project),
+                           db: Session = Depends(get_db)):
+    """The durable user spatial-template library (spatialtemplate/v1
+    rows — project + shared scope; built-ins are frontend code)."""
+    from app.domain import spatial_templates
+    return spatial_templates.list_templates(db, project.id)
+
+
+@api_router.get("/api/projects/{project_id}/spatial-templates/{template_id}")
+def get_spatial_template(template_id: str,
+                         project: Project = Depends(get_project),
+                         db: Session = Depends(get_db)):
+    from app.domain import spatial_templates
+    try:
+        return spatial_templates._row_state(
+            spatial_templates._require_user_row(db, project.id,
+                                                template_id))
+    except KeyError:
+        raise HTTPException(404, "spatial template not found in this "
+                                "project") from None
+
+
 # ---------- bibles ----------
 # NOTE: registered after all literal /api/projects/{id}/<name> routes —
 # FastAPI matches in order and {etype} would otherwise shadow them.

@@ -1,0 +1,2 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+FAIL: no backend creds — is the app up?

@@ -55,6 +55,7 @@ from app.db.models import (
     ShotCharacter,
     SpatialBinding,
     SpatialPath,
+    SpatialTemplate,
     Timeline,
     TimelineClip,
     TimelineCrossfade,
@@ -76,9 +77,12 @@ from app.domain.storage import iter_chunks
 # are a code registry, never rows). v10 adds spatial_paths +
 # spatial_bindings (AVEP-3-I1 — authoritative spatial path geometry
 # and per-clip motion bindings round-trip with identity remapping;
-# spatial data is never silently omitted from packages).
+# spatial data is never silently omitted from packages). v11 adds
+# spatial_templates (AVEP-3-I2 — durable user spatial-template
+# definitions round-trip with identity remapping; shared templates
+# are global, never packaged; built-in recipes are frontend code).
 # Older packages still import — missing sections restore as empty.
-FORMAT_VERSION = 10
+FORMAT_VERSION = 11
 # Iteration order is the restore order — dependencies come first
 # (assets are restored separately BEFORE this loop because
 # shots.thumbnail_asset_id and entity_assets.asset_id point at them).
@@ -121,6 +125,10 @@ ENTITY_TABLES = {
     # remap ids like every other packaged row.
     "spatial_paths": SpatialPath,
     "spatial_bindings": SpatialBinding,
+    # AVEP-3-I2 — durable user spatial templates are project entities;
+    # shared templates (project_id NULL) are global and never packaged;
+    # provenance path refs are historical attribution, not live FKs.
+    "spatial_templates": SpatialTemplate,
     # I4 — project-scoped preset definitions. The template is opaque
     # validated JSON; provenance clip/entity refs are historical
     # attribution, not live FKs. Shared presets (project_id NULL) are

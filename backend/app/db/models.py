@@ -1429,6 +1429,41 @@ class SpatialBinding(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SpatialTemplate(Base):
+    """AVEP-3-I2 — durable user spatial path template definition.
+
+    One row = one user-captured ``spatialtemplate/v1`` definition —
+    unit-box-normalized path geometry plus optional guided defaults —
+    the DURABLE creative-asset counterpart of the editor's local
+    presentation draft store. Built-in recipes are NOT rows — they
+    live in the frontend code registry. ``project_id`` NULL means the
+    shared scope (visible to every project on this install, never
+    project-owned, never packaged); a project id scopes the row to
+    that project (cascade-delete, duplication, backup round-trip).
+
+    ``template_json`` is the canonical template document;
+    ``provenance_json`` carries capture attribution (source path id
+    etc.) as historical reference, not live FKs. ``revision`` bumps on
+    every change — governed commands pin it so a stale library view
+    refuses rather than overwriting."""
+
+    __tablename__ = "spatial_templates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True)
+    scope: Mapped[str] = mapped_column(String(10), default="project",
+                                       index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    template_json: Mapped[str] = mapped_column(Text, default="{}")
+    provenance_json: Mapped[str] = mapped_column(Text, default="{}")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class DiscoveryRoot(Base):
     """U-3 — a user-approved directory the model scanner may enumerate.
 

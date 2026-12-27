@@ -1,0 +1,13 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 64062
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:64062
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 87ce97f6-ed4a-477c-b09d-70b062c006d7, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+   OK — A editor mounted — canvas + committed doc + nodes rendered: OK
+   … canvas 531×256 css-px · DPR 1
+[4] B — node drag commits exactly one governed update
+   … mid-gesture: ghost=false pending-chip=false snap-cue=false
+   OK — n1 moved by ~+120/+60 comp units: FAIL
+FAIL: assert: n1 moved by ~+120/+60 comp units

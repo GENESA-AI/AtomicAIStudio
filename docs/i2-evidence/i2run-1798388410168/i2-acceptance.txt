@@ -1,0 +1,52 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 55074
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:55074
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 843f0c7d-5796-472a-a843-d52765a35e08, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+   OK — A editor mounted — canvas + committed doc + nodes rendered: OK
+   … canvas 531×256 css-px · DPR 1
+[4] B — node drag commits exactly one governed update
+   … mid-gesture: ghost=true snap-cue=true committed-rev=1
+   OK — n1 moved by ~+150/−160 comp units: OK
+   OK — path revision bumped once: OK
+   OK — ghost path drawn mid-gesture: OK
+   OK — committed doc untouched mid-gesture (rev still rev0): OK
+[5] C — handle drag commits the control point
+   OK — handles render for the selected node: FAIL
+   OK — C — handle drag commits the control point — FAIL: assert: handles render for the selected node
+[6] D — pointer capture: release OUTSIDE the canvas still commits
+   OK — n3 committed a move begun inside + released outside the canvas: FAIL
+   OK — D — pointer capture: release OUTSIDE the canvas still commits — FAIL: assert: n3 committed a move begun inside + released outside the canvas
+[7] E — marquee selects multiple nodes; one drag moves both
+   OK — marquee rect drawn during the drag: OK
+   OK — marquee selected ≥2 nodes (fill/radius selection marker): OK
+   OK — marquee move — n1 AND n2 both shifted by the drag: FAIL
+   OK — E — marquee selects multiple nodes; one drag moves both — FAIL: assert: marquee move — n1 AND n2 both shifted by the drag
+[8] F — pan/zoom changes the view, never the committed doc
+   OK — wheel zoom remaps node screen position: FAIL
+   OK — F — pan/zoom changes the view, never the committed doc — FAIL: assert: wheel zoom remaps node screen position
+[9] G — snapping: committed coord lands on the 10-unit grid
+   OK — committed x snaps to a 10-unit multiple (or no-op): OK
+   … n3 committed at 1400,600 (from 1400,600)
+[10] H — Escape cancels the gesture; nothing commits
+   OK — Escape cancelled the drag — node unchanged, revision unchanged: OK
+[11] I — pending vs committed separation (verified mid-gesture in B)
+   OK — ghost drawn + committed rev unchanged during B's in-flight drag: OK
+[12] J — governed bridge: stale revision refusal + bound delete refusal
+   OK — stale pinned commit refused — honest error surfaced: OK
+   … error text: 422: {"detail":"path revision conflict: expected 1, current 2 — refresh and re-preview"}
+   OK — the refused drag did NOT commit: OK
+   OK — J — governed bridge: stale revision refusal + bound delete refusal — FAIL: api POST /api/projects/843f0c7d-5796-472a-a843-d52765a35e08/commands/commit: 500 Internal Server Error
+
+— INDIVIDUAL CHECK OUTCOMES —
+  PASS B — node drag commits exactly one governed update
+  FAIL C — handle drag commits the control point — assert: handles render for the selected node
+  FAIL D — pointer capture: release OUTSIDE the canvas still commits — assert: n3 committed a move begun inside + released outside the canvas
+  FAIL E — marquee selects multiple nodes; one drag moves both — assert: marquee move — n1 AND n2 both shifted by the drag
+  FAIL F — pan/zoom changes the view, never the committed doc — assert: wheel zoom remaps node screen position
+  PASS G — snapping: committed coord lands on the 10-unit grid
+  PASS H — Escape cancels the gesture; nothing commits
+  PASS I — pending vs committed separation (verified mid-gesture in B)
+  FAIL J — governed bridge: stale revision refusal + bound delete refusal — api POST /api/projects/843f0c7d-5796-472a-a843-d52765a35e08/commands/commit: 500 Internal Server Error

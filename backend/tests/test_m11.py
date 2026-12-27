@@ -510,8 +510,9 @@ def test_format_v1_compat_roundtrip(client, tmp_path):
     # v5 adds motion clips; A5 — v6 adds dialogue segments; A6 —
     # v7 adds the timeline EDL + assembly plans; I2 — v8 adds
     # anim_channels; I4 — v9 adds anim_presets; AVEP-3-I1 — v10 adds
-    # spatial paths/bindings; older readers ignore unknown sections.
-    assert manifest["format_version"] == 10
+    # spatial paths/bindings; AVEP-3-I2 — v11 adds spatial_templates;
+    # older readers ignore unknown sections.
+    assert manifest["format_version"] == 11
 
     # Synthesize a true v1 manifest: drop the M2 entity sections and stamp
     # version 1 — exactly what an M1.1 exporter produced.

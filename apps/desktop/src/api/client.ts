@@ -58,6 +58,15 @@ export async function listSpatialPaths(
   return apiFetch(`/api/projects/${projectId}/spatial-paths`);
 }
 
+/** AVEP-3-I2 — the durable user spatial-template library
+ * (spatialtemplate/v1 rows; project + shared scope). Mutations ride
+ * the governed spatial.template.* commands. */
+export async function listSpatialTemplates(
+  projectId: string,
+): Promise<import("./types").SpatialTemplateRow[]> {
+  return apiFetch(`/api/projects/${projectId}/spatial-templates`);
+}
+
 /** B-3c — backend-authoritative LoRA resolution preview. Read-only:
  * nothing is queued, written, staged, or executed; the result is
  * advisory and a real generation re-validates against current state. */

@@ -1,0 +1,8 @@
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 50362
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:50362
+   … env: DPR reported in probes; app is tauri dev (worktree build)
+[2] fixture — project + tiny mp4 + timeline clip + governed path
+   OK — fixture: project 2b30c7e1-ff2b-4428-9dab-300cf28506ff, clip + path 'i2path' (3-node cubic)
+[3] navigate — open the project in the Animation workspace
+FAIL: project card never listed

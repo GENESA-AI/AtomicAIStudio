@@ -66,7 +66,8 @@ Governance: ruleset `26991619` active; strict required status checks and full Ac
 | Item | Notes |
 |---|---|
 | M4.1 first real inference | code merged; blocked on host RAM ≥8 GiB target — single-job test awaits re-preflight + owner authorization |
-| AVEP-P1-P3 source media proxies | regenerable preview-only proxies (governed generate/delete, `media_proxies` + CAS, H.264/libopenh264 MP4, Original\|Proxy selection in the shared preview) — implemented on `impl/avep-p1-p3-source-proxies`; contract `docs/p3-source-proxies.md`; **not merged** |
+| AVEP-P1-P3 source media proxies | regenerable preview-only proxies (governed generate/delete, `media_proxies` + CAS, H.264/libopenh264 MP4, Original\|Proxy selection in the shared preview) — merged `30e4e586` (PR #288); contract `docs/p3-source-proxies.md`; definitively closed with reservations under the binding AVEP-3-I1 decisions |
+| AVEP-3-I2 motion path editor | professional visual editor over `spatialpath/v1`/`spatialbind/v1` — composition canvas, topology + handle editing, snapping/multi-select, progress lane, templates, contextual assistant, governed gesture commits — implemented on `impl/avep-3-i2-motion-path-editor`; contract `docs/avep3-i2-motion-path-editor.md`; **not merged** |
 
 ## Planned (not implemented)
 
