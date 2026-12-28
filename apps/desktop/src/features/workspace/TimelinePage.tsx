@@ -191,6 +191,24 @@ export function TimelinePage() {
                   : { mode: "blocked" as const, lanes: 0,
                       reason: "no timeline" }),
     [detail]);
+  // AVEP-3-I5 — what committed motion/camera state the export will
+  // actually render (never implied pre-motion output).
+  const exportMotionNote = useMemo(() => {
+    if (exportModeInfo.mode !== "composite") return "";
+    const parts: string[] = [];
+    if (exportModeInfo.animated > 0) {
+      parts.push(`committed animation on ${exportModeInfo.animated} clip(s)`);
+    }
+    if (exportModeInfo.spatial > 0) {
+      parts.push(
+        `committed spatial motion on ${exportModeInfo.spatial} clip(s)`);
+    }
+    if (exportModeInfo.camera) {
+      parts.push("the active virtual camera");
+    }
+    return parts.length
+      ? ` ${parts.join(", ")} render into the output.` : "";
+  }, [exportModeInfo]);
   // A 422 about revisions/stale approvals deserves a one-click refresh.
   const staleError = !!error && /stale|revision|expected|re-preview/i.test(error);
 
@@ -344,9 +362,7 @@ export function TimelinePage() {
                           : exportModeInfo.audio === "embedded"
                             ? " Video-lane audio mixes into the output."
                             : " No audible audio — the video is silent."}${
-                        exportModeInfo.animated > 0
-                          ? ` Committed animation on ${exportModeInfo.animated} clip(s) renders into the output.`
-                          : ""}`}
+                        exportMotionNote}`}
                   className={`rounded border px-1.5 py-0.5 text-[10px] ${
                     exportModeInfo.mode === "blocked"
                       ? "border-line text-faint"
@@ -357,7 +373,9 @@ export function TimelinePage() {
                     ? "Exports as one video"
                     : exportModeInfo.mode === "composite"
                       ? `Exports ${exportModeInfo.lanes} lanes${
-                        exportModeInfo.animated > 0 ? " + animation" : ""
+                        exportModeInfo.animated > 0
+                            || exportModeInfo.spatial > 0
+                            || exportModeInfo.camera ? " + motion" : ""
                       } — composite`
                       : "Nothing visible to export"}
                 </span>
@@ -411,9 +429,7 @@ export function TimelinePage() {
                         : exportModeInfo.audio === "embedded"
                           ? " Video-lane audio mixes in at each lane's gain."
                           : " Output is silent — no audible audio lanes."}${
-                      exportModeInfo.animated > 0
-                        ? ` Committed animation on ${exportModeInfo.animated} clip(s) renders into the output.`
-                        : ""}`
+                      exportMotionNote}`
                     : "Render this cut to a single MP4 video file."}
                 </p>
                 {exportModeInfo.mode === "blocked" && (

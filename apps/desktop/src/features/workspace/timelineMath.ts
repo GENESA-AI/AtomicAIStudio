@@ -165,6 +165,16 @@ export function exportEligibility(detail: TimelineDetail): {
         (c) => (c.animation?.channels?.length ?? 0) > 0)) {
     return { ok: false, reason: "a clip carries committed animation" };
   }
+  // AVEP-3-I5 — committed ENABLED spatial/camera state renders
+  // through the v2 composite program (ade-edl/1 cannot express it —
+  // mirrors commands._export_edl's routing). Disabled/absent is
+  // inert and stays on v1.
+  if (laneClips(detail.clips, t.id).some(
+        (c) => (c.spatial?.binding?.enabled ?? false)
+            || (c.camera?.camera?.enabled ?? false))) {
+    return { ok: false,
+             reason: "a clip carries committed motion/camera state" };
+  }
   let runEnd = 0;
   for (const c of laneClips(detail.clips, t.id)) {
     if (c.start_frames < runEnd - EPS) {
@@ -179,13 +189,15 @@ export function exportEligibility(detail: TimelineDetail): {
   return { ok: true, reason: null };
 }
 
-/** AVEP-2-I5 — capability admission mirror. The backend's
- * `anim_render.check_clip_renderable` refuses these committed states at
- * export (a scale collapse on a rendered frame, or curve-bearing
- * channels whose evaluated output frames exceed the declared bound).
- * Surface them here so eligibility AGREES for supported/unsupported
- * cases — the job stays authoritative; this is honest messaging, never
- * a promise. Mirrors `anim_render.ANIM_EVAL_FRAMES`. */
+/** AVEP-2-I5 + AVEP-3-I5 — capability admission mirror. The backend's
+ * `anim_render.check_clip_renderable` still refuses a scale collapse
+ * on a rendered frame and curve-bearing channels (or an enabled
+ * spatial binding) whose evaluated output frames exceed the declared
+ * bound — while committed animation/spatial/camera state itself now
+ * RENDERS through the v2 composite path. Surface the refusals here so
+ * eligibility AGREES for supported/unsupported cases — the job stays
+ * authoritative; this is honest messaging, never a promise. Mirrors
+ * `anim_render.ANIM_EVAL_FRAMES`. */
 export const ANIM_EVAL_FRAMES = 8192;
 
 /** Exact ceil of the rational n/d in integer space — a float
@@ -198,11 +210,17 @@ const ceilDiv = (n: number, d: number): number =>
  * conditions mirrored so eligibility agrees). */
 export function animExportBlock(
   c: Pick<TimelineClip, "id" | "start_frames" | "in_frame" | "out_frame"
-    | "src_fps_num" | "src_fps_den" | "animation">,
+    | "src_fps_num" | "src_fps_den" | "animation" | "spatial">,
   detail: Pick<TimelineDetail, "fps_num" | "fps_den">,
 ): string | null {
   const channels = c.animation?.channels ?? [];
-  if (channels.length === 0) return null;
+  // AVEP-3-I5 — an ENABLED spatial binding renders its pos_x/pos_y/
+  // rotation_deg composition as per-frame leaves; the rendered span
+  // counts ×3 into the same ANIM_EVAL_FRAMES bound (the backend's
+  // check_clip_renderable mirrors this exactly).
+  const spatialLeaves =
+    (c.spatial?.binding?.enabled ?? false) ? 3 : 0;
+  if (channels.length === 0 && spatialLeaves === 0) return null;
   // Rendered clip-local frames [0, span) — cf0 is 0 pre-staging. The
   // occupancy is the backend's exact-rational ceil (composite_plan's
   // occ_end = ⌈start+extent⌉), computed in integer space — no float
@@ -215,7 +233,7 @@ export function animExportBlock(
   const tlNum = detail.fps_num, tlDen = detail.fps_den;
   // src_fps/tl_fps as an exact rational: pos(cf) = in + cf·rnum/rden.
   const rnum = c.src_fps_num * tlDen, rden = c.src_fps_den * tlNum;
-  let evalFrames = 0;
+  let evalFrames = spatialLeaves > 0 ? span * spatialLeaves : 0;
   for (const ch of channels) {
     const operational = ch.time_domain === "clip_local"
       || ch.time_domain === "source_content";
@@ -254,9 +272,9 @@ export function animExportBlock(
     }
   }
   if (evalFrames > ANIM_EVAL_FRAMES) {
-    return `advanced curves require ${evalFrames} evaluated output `
-      + `frames — exceeds the ${ANIM_EVAL_FRAMES}-frame render bound; `
-      + "shorten the clip or the curve-bearing segments";
+    return `animated curves and spatial motion require ${evalFrames} `
+      + `evaluated output frames — exceeds the ${ANIM_EVAL_FRAMES}-frame `
+      + "render bound; shorten the clip or the curve-bearing segments";
   }
   return null;
 }
@@ -274,9 +292,12 @@ export function exportMode(detail: TimelineDetail): {
   lanes: number;
   audio: "none" | "embedded" | "tracks";
   animated: number;
+  spatial: number;
+  camera: boolean;
   reason: string | null;
 } {
-  const none = { audio: "none" as const, animated: 0 };
+  const none = { audio: "none" as const, animated: 0,
+                 spatial: 0, camera: false };
   if (detail.clips.length === 0) {
     return { mode: "blocked", lanes: 0, ...none,
              reason: "the timeline holds no clips" };
@@ -294,6 +315,15 @@ export function exportMode(detail: TimelineDetail): {
   const animated = detail.clips.filter(
     (c) => c.track_id != null && visibleIds.has(c.track_id)
         && (c.animation?.channels?.length ?? 0) > 0).length;
+  // AVEP-3-I5 — committed enabled spatial bindings and the resolved
+  // active camera render through the composite program; reported so
+  // the export surface never implies a pre-motion render.
+  const spatial = detail.clips.filter(
+    (c) => c.track_id != null && visibleIds.has(c.track_id)
+        && (c.spatial?.binding?.enabled ?? false)).length;
+  const camera = detail.clips.some(
+    (c) => c.track_id != null && visibleIds.has(c.track_id)
+        && (c.camera?.camera?.enabled ?? false));
   // Audibility mirrors the backend: visible + unmuted + in the solo
   // set when any lane is soloed.
   const soloSet = new Set(
@@ -329,6 +359,7 @@ export function exportMode(detail: TimelineDetail): {
     (t) => t.kind !== "audio" && audible(t));
   return {
     mode: "composite", lanes: visible.length, animated,
+    spatial, camera,
     audio: audibleAudio ? "tracks" : audibleVideo ? "embedded" : "none",
     reason: null };
 }
