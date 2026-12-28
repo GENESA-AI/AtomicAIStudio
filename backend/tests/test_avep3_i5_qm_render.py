@@ -168,33 +168,37 @@ def _count_video_frames(path: Path) -> int:
 
 
 def _blob(img, pred):
-    """(cx, cy, w, h, n) of the predicate's pixel set, or None.
-
-    w/h are robust extents: encoder specks (isolated matching pixels
-    far from the blob) are excluded by requiring ≥4 matching pixels in
-    a column/row before it counts toward the extent."""
-    px = []
+    """(cx, cy, w, h, n) of the predicate's pixel set, or None —
+    measured over all 8-connected components of ≥16 px. Connectivity
+    matters more than density: encoder chroma-bleed at the plate's
+    hard red|green boundary can stack ≥4 loose predicate-matching
+    pixels in one column — specks that never adjoin a real blob."""
     w, h = img.size
-    for y in range(h):
-        for x in range(w):
-            if pred(img.getpixel((x, y))):
-                px.append((x, y))
+    cells = {(x, y)
+             for y in range(h) for x in range(w)
+             if pred(img.getpixel((x, y)))}
+    px = []
+    while cells:
+        comp = [cells.pop()]
+        stack = list(comp)
+        while stack:
+            x, y = stack.pop()
+            for nx in (x - 1, x, x + 1):
+                for ny in (y - 1, y, y + 1):
+                    if (nx, ny) in cells:
+                        cells.discard((nx, ny))
+                        comp.append((nx, ny))
+                        stack.append((nx, ny))
+        if len(comp) >= 16:
+            px.extend(comp)
     if not px:
         return None
     n = len(px)
     cx = sum(p[0] for p in px) / n
     cy = sum(p[1] for p in px) / n
-    colx = {}
-    coly = {}
-    for x, y in px:
-        colx[x] = colx.get(x, 0) + 1
-        coly[y] = coly.get(y, 0) + 1
-    xs_ = sorted(x for x, c in colx.items() if c >= 4)
-    ys_ = sorted(y for y, c in coly.items() if c >= 4)
-    if not xs_ or not ys_:
-        xs_ = sorted(colx)
-        ys_ = sorted(coly)
-    return (cx, cy, xs_[-1] - xs_[0] + 1, ys_[-1] - ys_[0] + 1, n)
+    xs = [p[0] for p in px]
+    ys = [p[1] for p in px]
+    return (cx, cy, max(xs) - min(xs) + 1, max(ys) - min(ys) + 1, n)
 
 
 def _is_magenta(p):
