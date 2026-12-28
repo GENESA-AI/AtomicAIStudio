@@ -1295,6 +1295,31 @@ def clip_camera(session: Session, tl: Timeline, clip: TimelineClip
             "follow": follow}
 
 
+def timeline_camera_state(session: Session, tl: Timeline) -> dict:
+    """The resolved camera state for the TIMELINE scope — the
+    fallback the active-camera resolution applies on frames no video
+    clip covers (gaps). Same serialization shape as ``clip_camera``
+    so the render authority is uniform; ``source`` is always
+    ``"timeline"`` (or None when unassigned)."""
+    row = _assignment_row(session, tl.id, None)
+    cam_state = None
+    if row is not None:
+        cam = session.get(Camera, row.camera_id)
+        if cam is not None and cam.project_id == tl.project_id:
+            cam_state = {"id": cam.id, "name": cam.name,
+                         "enabled": bool(cam.enabled),
+                         "spec": camera_spec(cam)}
+    from app.domain import camera_follow_store as cfs
+    follow = cfs.clip_camera_follow(
+        session, cam_state["id"] if cam_state else None)
+    return {"version": PERSIST_VERSION,
+            "camera": cam_state,
+            "assignment": (assignment_state(row) if row is not None
+                           else None),
+            "source": "timeline" if row is not None else None,
+            "follow": follow}
+
+
 def eval_clip_camera(session: Session, tl: Timeline, clip: TimelineClip,
                      clip_local_frame: int, comp_w: float, comp_h: float
                      ) -> dict:

@@ -554,10 +554,12 @@ def test_project_delete_cascades(client):
 
 # ── G: honest refusal surfaces ──────────────────────────────────────
 
-def test_export_refuses_enabled_binding(client):
-    """check_clip_renderable — the export admission gate — refuses a
-    committed ENABLED spatial binding; disabled/absent passes."""
-    enabled = {"binding": {"enabled": True}}
+def test_export_refuses_unpinned_enabled_binding(client):
+    """check_clip_renderable — the render admission gate — refuses a
+    committed ENABLED spatial binding whose path geometry is not
+    pinned in the render document; disabled/absent passes, and a
+    properly pinned binding is admitted (I5 renders it)."""
+    enabled = {"binding": {"enabled": True, "path_id": "p1"}}
     c = {"clip_id": "c1", "occ_end_frame": 72,
          "animation": {"channels": []}, "spatial": enabled}
     with pytest.raises(ValueError, match="spatial motion"):
@@ -569,10 +571,11 @@ def test_export_refuses_enabled_binding(client):
     ar.check_clip_renderable(c3, Fraction(24, 1))
 
 
-def test_export_job_fails_on_enabled_binding(
+def test_export_job_renders_enabled_binding(
         client, dev_ffmpeg, tmp_path):
-    """E2E: a committed enabled binding fails the export job with the
-    declared refusal — never a silent pre-spatial render."""
+    """E2E (I5): a committed enabled binding renders through the
+    export job — admission requires only the pinned path geometry,
+    which the export-request EDL carries; the job succeeds."""
     from tests.conftest import wait_for_job
     from tests.test_c5b_export import _cas_video, _synth
     src = _synth(dev_ffmpeg, tmp_path / "b.mp4", dur=1.0,
@@ -595,9 +598,8 @@ def test_export_job_fails_on_enabled_binding(
                                        "revision": rt["revision"]},
                  "expected_edl_sha": rt["edl_sha256"]})
     job = wait_for_job(client, pid, r["job_id"], timeout=300)
-    assert job["status"] == "failed"
-    assert "spatial" in (job.get("error") or "").lower()
-    # disabled binding → export proceeds (legacy neutral preserved)
+    assert job["status"] == "succeeded", job.get("error")
+    # disabled binding → export proceeds identically (neutral path)
     _supdate(client, pid, t["id"], cid, [
         {"op": "spatial.enable", "clip_id": cid, "enabled": False}])
     p = _preview(client, pid, "timeline.export",

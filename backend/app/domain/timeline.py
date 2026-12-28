@@ -35,7 +35,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (AnimChannel, Asset, AssetVersion,
-                           EntityRevision, Scene, Shot,
+                           EntityRevision, Scene, Shot, SpatialPath,
                            Timeline, TimelineClip, TimelineCrossfade,
                            TimelineTrack, new_id, utcnow)
 
@@ -2176,13 +2176,14 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
                 "animation": anim_store.clip_anim_state(
                     session, c.id),
                 # AVEP-3-I1 — persisted spatial binding (null when
-                # unbound). Export refuses committed ENABLED bindings
-                # — spatial rendering is AVEP-3-I5 scope.
+                # unbound). An ENABLED binding renders through the
+                # I5 canonical delta composition — its path geometry
+                # is pinned below so the admitted job is immutable.
                 "spatial": spatial_store.clip_spatial_state(
                     session, c.id),
                 # AVEP-3-I3 — resolved persisted camera state (null
-                # camera when unassigned). Export refuses committed
-                # ENABLED cameras — camera rendering is I5 scope.
+                # camera when unassigned). An ENABLED camera renders
+                # through the I5 post-composite program.
                 "camera": _clip_camera_state(session, tl, c),
                 "source": {
                     "fps_num": c.src_fps_num, "fps_den": c.src_fps_den,
@@ -2205,6 +2206,52 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
                 },
                 "shot_id": c.shot_id, "scene_id": c.scene_id,
             })
+    # AVEP-3-I5 — immutable render authority: the geometry of every
+    # spatial path an ENABLED render feature references is pinned
+    # inside the document (canonical spatialpath/v1 dicts). A path
+    # edited or deleted after the export commit can no longer
+    # silently change the admitted job's rendered output. Enabled
+    # clip bindings, enabled camera path-bindings (per-clip and
+    # timeline-scope) and enabled follow path constraints contribute
+    # references; disabled/inert state needs no geometry and an
+    # unresolvable reference simply stays unpinned (admission refuses
+    # an ENABLED feature whose geometry is absent).
+    from app.domain import camera_store as _cs
+    from app.domain import spatial as _S
+    from app.domain import spatial_store as _ss
+    cam_tl = _cs.timeline_camera_state(session, tl)
+    paths_out: dict[str, Any] = {}
+
+    def _pin_path(path_id) -> None:
+        if not path_id or path_id in paths_out:
+            return
+        row = session.execute(
+            select(SpatialPath).where(
+                SpatialPath.id == path_id,
+                SpatialPath.project_id == tl.project_id)
+        ).scalar_one_or_none()
+        if row is None:
+            return  # dangling reference — inert; admission fails closed
+        paths_out[path_id] = _S.path_doc_to_json(
+            _ss.path_doc(row))
+
+    def _pin_camera_state(cam_state: dict) -> None:
+        cam = (cam_state or {}).get("camera") or {}
+        if cam.get("enabled"):
+            pb = ((cam.get("spec") or {}).get("path")) or {}
+            if pb.get("enabled"):
+                _pin_path(pb.get("path_id"))
+        fol = (cam_state or {}).get("follow") or {}
+        if cam.get("enabled") and fol.get("enabled"):
+            _pin_path(((fol.get("spec") or {}).get("path") or {})
+                      .get("path_id"))
+
+    for c in clips_out:
+        b = ((c.get("spatial") or {}).get("binding")) or {}
+        if b.get("enabled"):
+            _pin_path(b.get("path_id"))
+        _pin_camera_state(c.get("camera"))
+    _pin_camera_state(cam_tl)
     return {
         "format": EDL_FORMAT_V2,
         "timeline_id": tl.id,
@@ -2214,6 +2261,13 @@ def edl_json_v2(session: Session, tl: Timeline) -> dict[str, Any]:
         "tracks": tracks_out,
         "clips": clips_out,
         "gaps": gaps_out,
+        # AVEP-3-I5 — timeline-scope camera state (the active-camera
+        # resolution's fallback on frames no video clip covers) +
+        # pinned path geometry for enabled render features. Both are
+        # additive document fields; committed enabled state that
+        # needs them is what they describe.
+        "camera_timeline": cam_tl,
+        "paths": paths_out,
         # N2-D — crossfade records, ordered by window start. Each
         # reports read-time feasibility via `satisfied` — a record
         # whose window detached (moves, etc.) stays honest, never

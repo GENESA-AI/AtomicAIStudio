@@ -654,15 +654,18 @@ def validate_binding_state(state: dict, *, require_path: bool = True
     return out
 
 
-def eval_progress(binding: dict, channel_frame: int) -> float:
+def eval_progress(binding: dict, channel_frame) -> float:
     """Progress value ∈ [0,1] at a stored channel-domain frame —
     canonical evaluate() semantics on the binding's keys (hold, linear,
     ease_in_out, bezier incl. per-endpoint tangent metadata); empty
-    channel → static_progress ?? 0.0."""
+    channel → static_progress ?? 0.0. An ``int`` evaluates through
+    ``A.evaluate``; a ``Fraction`` (the render boundary's exact
+    rational source position for ``source_content`` bindings) through
+    the canonical ``A.evaluate_at`` — never quantized."""
     ch = _progress_channel(binding.get("keys", []),
                            binding.get("static_progress"),
                            binding["time_domain"])
-    return A.evaluate(ch, channel_frame)
+    return A.evaluate_at(ch, channel_frame)
 
 
 def _u_ref(direction: str) -> float:
@@ -670,8 +673,10 @@ def _u_ref(direction: str) -> float:
 
 
 def eval_binding(path: SpatialPathDoc, binding: dict,
-                 channel_frame: int) -> dict:
-    """Evaluate the binding at a CHANNEL-domain frame.
+                 channel_frame) -> dict:
+    """Evaluate the binding at a CHANNEL-domain frame (``int``; the
+    render boundary also passes the exact rational ``Fraction`` a
+    ``source_content`` clip-local position maps to).
 
     Returns the resolved effect:
       progress   – evaluated progress p ∈ [0,1] (pre-direction)

@@ -1,0 +1,113 @@
+{
+  "artifact": "avep3-i4-baseline-promotion",
+  "contract": "camerafollow/v1",
+  "occurrence": "AVEP-3-I4-QM",
+  "owner_authorization": "AVEP-3-I4-QM directive (Option B) — one backend I4 promotion, one frontend I4 promotion, one definitive I4 closeout authorized only after actual merged-main qualification",
+  "actual_authority": {
+    "repository": "mrgwart1977/AtomicAIStudio",
+    "merged_main_commit": "84bfda5c5fe2ba947b4e4f75c773694f712d558c",
+    "merge_parents": ["52f0a4aa8197906b2026ca60cdf9d8ff5397b696", "c2a20fd5b8c3058bbb76e97eb0e9491a78317185"],
+    "merge_tree": "3cb680d695435df85066fd16d8d1bb8deaf850e5",
+    "merge_timestamp_ct": 1798432513,
+    "mergedAt": "2026-12-28T04:35:14Z",
+    "tested_merge_identity": "342f9d0950c38d7670e36d84fec917e078783ded",
+    "tree_equivalence": "merged tree == tested-merge tree == candidate head tree (3cb680d6)"
+  },
+  "candidate_lineage": {
+    "pr": 293,
+    "branch": "impl/avep-3-i4-camera-follow",
+    "worktree": "AtomicAIStudio-avep3i4",
+    "commits": ["b6eb80a", "9345aa8", "c2a20fd"],
+    "final_candidate": "c2a20fd5b8c3058bbb76e97eb0e9491a78317185",
+    "candidate_ci": {"run": 52212360782, "attempt": 1, "event": "pull_request", "result": "all executed jobs success; package path-skipped (honest, not installer-qualified)"}
+  },
+  "merged_main_ci": {
+    "run": 52225232616,
+    "attempt": 1,
+    "event": "push",
+    "created": "2026-12-28T04:35:16Z",
+    "jobs_13_all_executed_success": [
+      "changes", "frontend", "tauri-check",
+      "backend (3.12) shard 0", "backend (3.12) shard 1", "backend (3.12) shard 2", "backend (3.12) union",
+      "backend (3.14) shard 0", "backend (3.14) shard 1", "backend (3.14) shard 2", "backend (3.14) union",
+      "package", "governance-accept"
+    ],
+    "package_executed": true,
+    "zero_unhandled_frontend_errors": true
+  },
+  "canonical_identities": {
+    "backend_canonical_count_per_interpreter": 5872,
+    "canonical_set_sha256": "e04cba0b73dc618d46e97cdac6656f568d1ab6ba9137817482c0bd4bcc5b9dc6",
+    "canonical_order_sha256": "967b389ed93677b4fd89c938c4e1b0d8df7026b15ea43be82c92de971a473fc1",
+    "plan_sha256": "a1022a9381938b71da5f44dfebeda238bac9ae708230ef007bc8eeded1376691",
+    "frontend": {"tests": 1271, "files": 82},
+    "membership_delta_vs_i3": {"additions": 31, "removals": 0, "added_file": "tests/test_avep3_i4_camera_follow.py"},
+    "migration_head": "0037_i4",
+    "backup_format_version": 13
+  },
+  "actual_execution_results": {
+    "interpreters": ["3.12", "3.14"],
+    "shard_passed": [1922, 1953, 1987],
+    "shard_skipped": [4, 3, 3],
+    "passed_total_per_interpreter": 5862,
+    "skipped_total_per_interpreter": 10,
+    "failed": 0,
+    "skip_identities": {
+      "approved_environment_conditional_3": [
+        "tests/test_c15_cli_detect.py::test_symlinked_ancestor_rejected",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_port_collision_fails",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_stdout_is_drained"
+      ],
+      "additional_inherited_conditionals_7_reconciled": [
+        "tests/test_c15_cli_detect.py::test_symlink_rejected (skipif win32 — posix symlink covered on CI linux)",
+        "tests/test_c2b2a_validation_permit.py::test_group_writable_approval_refused (skipif non-posix — POSIX mode-bit only)",
+        "tests/test_c2b2a_validation_permit.py::test_arm_only_deepseek_no_generic_switch (runtime pytest.skip — xai model not grantable in catalog)",
+        "tests/test_m3.py::test_release_resolution_real_github (ATOMIC_TEST_NETWORK opt-in)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_no_model_startup_and_readiness (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_forced_exit_detected_and_reaped (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_graceful_stop (requires_sd_server)"
+      ],
+      "all_unprotected_non_protected_members": true,
+      "none_introduced_or_altered_by_i4": true
+    }
+  },
+  "protected_obligations": {
+    "manifest_membership_digest": "5aeb48be8d6078d023d5f4c0020e1519b846997869a50342b44254a83a19198a (2190 nodes / 23 files — byte-preserved, governance dir diff empty)",
+    "disposition_policy_digest": "d3b7d962e2e57be3fcbb534754a7463342e19a6de54fa8b05ceb6e91b357509b (byte-preserved)",
+    "mandatory_inventory": "394 preserved (deselected non-canonical per shard as designed)",
+    "governance_accept_merged_main": "success"
+  },
+  "installer_provenance": {
+    "artifact_name": "atomic-dream-engine-nsis",
+    "artifact_id": 18025125117,
+    "archive_filename": "atomic-dream-engine-nsis.zip",
+    "archive_bytes": 77166939,
+    "archive_sha256": "7b26223ac46c70c0b518536422997a77d4ca25f98888a82a7afbc0da6dd715eb",
+    "installer_executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+    "installer_bytes": 77162463,
+    "installer_sha256": "abc045f54650c20f6dfa23787d0b8d38886b9d1b48abf50bee512108b74b9329",
+    "source": "merged-main run 52225232616 package job, NSIS bundle",
+    "ci_association": "run 52225232616 commit 84bfda5c5fe2ba947b4e4f75c773694f712d558c",
+    "installer_execution": "not authorized — not performed"
+  },
+  "promotion": {
+    "backend": "AVEP-3-I4 effective: 5,872 canonical nodes per interpreter (3.12 + 3.14), migration head 0037_i4, backup format v13",
+    "frontend": "AVEP-3-I4 effective: 1,271 tests / 82 files",
+    "promoted_from": "I3 effective (5,841/interpreter, 1,243/79, migration 0036_i3, backup v12)",
+    "promotion_record_location": "retained evidence only — docs/i4-evidence/apprun-qm/i4-promotion-record.json (repository publication deferred to a separately authorized successor occurrence; no additional PR created)"
+  },
+  "findings": {
+    "i4_f01": "OPEN — acceptance-blocking consequence reconciled: ten skips = 3 approved + 7 same-class inherited conditionals, all unprotected, none I4-introduced; no suppression defect demonstrated",
+    "i4_f02": "OPEN — prospective reconciliation: all 32 gates bound individually with verbatim definitions in the QM consolidated report",
+    "i4_f03": "OPEN — prospective reconciliation: exact prospective QM ledger reported; historical totals honestly marked approximate",
+    "i4_f04": "OPEN — prospective reconciliation: readiness prerequisites fully demonstrated for final candidate",
+    "historical": "all I1/I2/I3 findings, limitations and dispositions preserved unchanged; no formal closure"
+  },
+  "limitations": "I4-L01..L12 dispositioned in QM consolidated report; L12 retired (merged-main qualification + installer provenance exercised); bounded residuals disclosed",
+  "chronology": {
+    "directive_retained": "docs/i4-evidence/apprun-i4/i4-qm-directive.md sha256 56a53482b66a66ccceb88bd14265530093620234711e2641018e67ac3e384213",
+    "draft_reversion": "one conditional draft reversion exercised; one conditional ready transition exercised",
+    "merge": "exact-head merge via --match-head-commit c2a20fd5b8c3058bbb76e97eb0e9491a78317185",
+    "record_written": "2026-12-28, post merged-main qualification"
+  }
+}

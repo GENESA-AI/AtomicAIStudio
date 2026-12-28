@@ -401,6 +401,43 @@ def evaluate(channel: Channel, frame: int) -> float:
     _fail(f"unknown interp '{lo.interp}'")
 
 
+def evaluate_at(channel: Channel, pos) -> float:
+    """Canonical channel value at an EXACT position — integer ``pos``
+    delegates to ``evaluate`` (identical semantics); a rational
+    ``Fraction`` position applies the same segment rules on the exact
+    domain (never quantized): the source_content render boundary maps
+    clip-local frames to rational source frames, and this is the
+    single authority for evaluating a channel there. Half-open
+    segment membership, endpoint holds and the bezier parametric
+    solve are unchanged — only ``u`` is computed on the rational."""
+    from fractions import Fraction
+    if isinstance(pos, bool):
+        _fail("evaluate_at: position must be a number")
+    if isinstance(pos, int):
+        return evaluate(channel, pos)
+    if not isinstance(pos, Fraction):
+        _fail("evaluate_at: position must be an int or Fraction")
+    if not channel.enabled or not channel.keys:
+        return _static(channel)
+    keys = channel.keys
+    if pos <= keys[0].frame:
+        return keys[0].value
+    if pos >= keys[-1].frame:
+        return keys[-1].value
+    hi = 1
+    while keys[hi].frame <= pos:
+        hi += 1
+    lo = keys[hi - 1]
+    if lo.interp == "hold":
+        return lo.value
+    u = (pos - lo.frame) / (keys[hi].frame - lo.frame)  # exact Fraction
+    if lo.interp == "bezier":
+        return bezier_segment(keys, hi - 1, float(u))
+    if lo.interp == "ease_in_out":
+        u = u * u * (3 - 2 * u)
+    return float(lo.value + u * (keys[hi].value - lo.value))
+
+
 def evaluate_transform(channels: dict[str, Channel], frame: int) -> dict[str, float]:
     """All params at ``frame`` — channelled params evaluated, rest neutral."""
     out = dict(NEUTRAL)

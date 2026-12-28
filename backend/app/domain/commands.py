@@ -7549,15 +7549,15 @@ def _export_edl(session: Session, tl) -> dict:
     from app.domain import spatial_store as _ss
     # AVEP-3-I1 — ade-edl/1 does not express spatial state; a clip
     # carrying a committed ENABLED binding routes to the v2 document
-    # (which carries it and where the export refusal applies). A
-    # disabled binding is inert — it stays on v1, legacy neutral.
+    # (which carries it — the I5 render reads it there). A disabled
+    # binding is inert — it stays on v1, legacy neutral.
     for c in tld.list_clips(session, tl.id):
         row = _ss._binding_row(session, c.id)
         if row is not None and row.enabled:
             return tld.edl_json_v2(session, tl)
     # AVEP-3-I3 — ade-edl/1 does not express camera state either; a
     # committed ENABLED camera resolution routes to v2 where the
-    # export refusal applies. Disabled/absent is neutral → v1.
+    # I5 render program evaluates it. Disabled/absent is neutral → v1.
     from app.domain import camera_store as _cs
     for c in tld.list_clips(session, tl.id):
         cam = (_cs.clip_camera(session, tl, c).get("camera")) or {}

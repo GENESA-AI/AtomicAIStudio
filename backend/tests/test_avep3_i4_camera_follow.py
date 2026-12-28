@@ -850,16 +850,18 @@ def test_migration_0037_additive_idempotent(settings):
 
 # ── I: honest refusal surfaces ──────────────────────────────────────
 
-def test_check_clip_renderable_follow_refusal():
-    """Enabled follow refuses; disabled/absent is inert."""
+def test_check_clip_renderable_admits_enabled_follow():
+    """I5 — an enabled follow is no longer a per-clip refusal: the
+    composed evaluation is program-level
+    (``motion_render.program_camera``). check_clip_renderable admits
+    enabled/disabled/absent uniformly."""
     def clip(follow):
         return {"clip_id": "c1", "occ_end_frame": 72,
                 "animation": {"channels": []},
                 "camera": {"camera": {"enabled": False, "id": "cam"},
                            "follow": follow}}
-    with pytest.raises(ValueError, match="follow"):
-        ar.check_clip_renderable(
-            clip({"enabled": True, "id": "f1"}), Fraction(24, 1))
+    ar.check_clip_renderable(
+        clip({"enabled": True, "id": "f1"}), Fraction(24, 1))
     for inert in ({"enabled": False, "id": "f1"}, None, {}):
         ar.check_clip_renderable(
             {"clip_id": "c1", "occ_end_frame": 72,
@@ -869,22 +871,57 @@ def test_check_clip_renderable_follow_refusal():
             Fraction(24, 1))
 
 
-def test_export_validate_refuses_enabled_follow(client):
-    """The adapter validate surface refuses before any render."""
+def test_export_validate_admits_enabled_follow(client):
+    """I5 — the adapter validate surface admits a committed enabled
+    follow on the v2 document (the program-level admission evaluates
+    it, honoring 'hold' → authored passthrough); the honest refusals
+    are the v1-shaped-document guard and a 'refuse'-fallback spec
+    whose target cannot resolve."""
     from app.adapters import timeline_export as te
     adapter = te.TimelineExportAdapter(None, None, None)
-    edl = {"format": "ade-edl/2",
-           "clips": [{"clip_id": "c1", "occ_end_frame": 72,
-                      "camera": {"camera": {"enabled": False,
-                                            "id": "cam"},
-                                 "follow": {"enabled": True,
-                                            "id": "f9"}}}]}
-    req = {"profile": "source", "edl": edl}
+    cam = {"camera": {"id": "cam9", "enabled": True,
+                      "spec": {"version": 1,
+                               "channels": {"zoom":
+                                            {"static_value": 1.0,
+                                             "keys": [],
+                                             "enabled": True}},
+                               "path": None}},
+            "follow": {"enabled": True, "id": "f9",
+                       "spec": _spec(mode="locked", targets=[],
+                                     fallback="hold")}}
+    clip = {"clip_id": "c1", "track_id": "tr1",
+            "start_frames": 0,
+            "timeline_frames": {"num": 24, "den": 1},
+            "in_frame": 0, "out_frame": 24, "sha256": "0" * 64,
+            "source": {"fps_num": 24, "fps_den": 1,
+                       "width": 640, "height": 360},
+            "camera": cam}
+    base = {"timebase": {"num": 24, "den": 1},
+            "tracks": [{"id": "tr1", "kind": "video", "position": 0}],
+            "clips": [clip], "camera_timeline": cam}
+    req = {"profile": "source",
+           "edl": dict(base, format="ade-edl/2")}
     errs = asyncio.run(adapter.validate(req))
-    assert any("follow" in e for e in errs)
-    edl["clips"][0]["camera"]["follow"]["enabled"] = False
-    assert not any("follow" in e for e in
-                   asyncio.run(adapter.validate(req)))
+    assert not any("follow" in e for e in errs), errs
+    # 'refuse' fallback + no resolvable target → the plan-time
+    # refusal surfaces at validate, honestly.
+    refuse_cam = dict(cam, follow={
+        "enabled": True, "id": "f10",
+        "spec": _spec(mode="locked",
+                      targets=[{"kind": "clip",
+                                "clip_id": "absent",
+                                "weight": 1.0}],
+                      fallback="refuse")})
+    req_r = {"profile": "source",
+             "edl": dict(base, format="ade-edl/2",
+                         clips=[dict(clip, camera=refuse_cam)])}
+    errs_r = asyncio.run(adapter.validate(req_r))
+    assert any("follow" in e for e in errs_r), errs_r
+    # v1-shaped document + enabled state → refused closed.
+    req1 = {"profile": "source",
+            "edl": dict(base, format="ade-edl/1")}
+    errs1 = asyncio.run(adapter.validate(req1))
+    assert any("follow" in e for e in errs1)
 
 
 # ── bounds ──────────────────────────────────────────────────────────

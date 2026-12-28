@@ -25,7 +25,7 @@ from fractions import Fraction
 from math import ceil as _ceil
 from typing import Any
 
-from app.domain import anim_render
+from app.domain import anim_render, motion_render
 
 #: Validated initial profile set.
 PROFILES: dict[str, dict[str, Any]] = {
@@ -308,9 +308,9 @@ def composite_plan(edl: dict, probes: dict[str, dict]) -> dict:
             # rebase it when a clip's stream starts mid-clip).
             "animation": c.get("animation"),
             # AVEP-3-I1 — committed spatial binding state. An ENABLED
-            # binding refuses export (check_clip_renderable): spatial
-            # rendering is AVEP-3-I5 scope — the pre-spatial result is
-            # never silently emitted as the spatial result.
+            # binding renders through the canonical delta composition
+            # (I5): pinned geometry + evaluated-frame leaves under the
+            # shared evaluation bound; disabled/absent stays inert.
             "spatial": c.get("spatial"),
             "in_frame": in_f,
             "src_fps_num": src_fps.numerator,
@@ -319,7 +319,8 @@ def composite_plan(edl: dict, probes: dict[str, dict]) -> dict:
             "src_h": int(src.get("height") or 0),
             "anim_cf0": 0,
         }
-        anim_render.check_clip_renderable(entry, tl_fps)
+        anim_render.check_clip_renderable(entry, tl_fps,
+                                          paths=edl.get("paths"))
         out_clips.append(entry)
         if has_audio and audible:
             audio_clips[c["clip_id"]] = {
@@ -358,10 +359,28 @@ def composite_plan(edl: dict, probes: dict[str, dict]) -> dict:
     # Bottom lane (lowest position) first; same-lane ties by start.
     out_clips.sort(key=lambda c: (c["track_position"],
                                   c["tl_start_s"], c["clip_id"]))
+    # AVEP-3-I5 — the document-level render context: the FULL clip
+    # inventory (not the windowed composite subset), track map,
+    # pinned path geometry and the timeline-scope camera state. The
+    # camera/follow evaluation and the follow target resolver run
+    # over this view so a stage window's temporal reconstruction
+    # reaches across the boundary — no segment-local reset.
+    camera_ctx = {
+        "clips": edl.get("clips") or [],
+        "tracks": tracks,
+        "paths": edl.get("paths") or {},
+        "camera_timeline": edl.get("camera_timeline") or {},
+    }
     return {"clips": out_clips,
             "audio_clips": list(audio_clips.values()),
             "program_frames": end_frames,
-            "fps_num": tl_fps.numerator, "fps_den": tl_fps.denominator}
+            "fps_num": tl_fps.numerator, "fps_den": tl_fps.denominator,
+            # I5 — pinned geometry + document render context; the
+            # absolute timeline-frame origin this plan renders (the
+            # staged subplan rebases it to its window start).
+            "paths": camera_ctx["paths"],
+            "camera_ctx": camera_ctx,
+            "tl_frame_origin": 0}
 
 
 def _track_pts(t: dict) -> list[dict[str, Any]]:
@@ -548,7 +567,8 @@ def build_composite_argv(ffmpeg: str, plan: dict, paths: dict[str, str],
         # I6 — committed animation renders through the geq inverse-
         # affine remap on a transparent canvas-padded frame; None keeps
         # the byte-identical legacy fit chain (IA-R04).
-        achain = anim_render.clip_chain(c, canvas, tl_fps)
+        achain = anim_render.clip_chain(c, canvas, tl_fps,
+                                        paths=plan.get("paths"))
         parts.append(
             f"[{vspec(paths[c['clip_id']])}]trim="
             f"start={_flt(in_s)}:end={_flt(end_s)},"
@@ -574,6 +594,16 @@ def build_composite_argv(ffmpeg: str, plan: dict, paths: dict[str, str],
             f"enable='gte(n,{c['start_frame']})"
             f"*lt(n,{c['occ_end_frame']})'[{nxt}]")
         cur = nxt
+    # AVEP-3-I5 — the virtual camera is the POST-composite stage: the
+    # composed frame remaps through the per-frame inverse camera
+    # affine (motion_render.camera_chain). None = identity on every
+    # rendered frame → byte-identical legacy output.
+    cam_eval = plan.get("camera_eval")
+    if cam_eval is not None:
+        cchain = motion_render.camera_chain(plan, cam_eval, canvas)
+        if cchain is not None:
+            parts.append(f"[{cur}]{cchain}[vcam]")
+            cur = "vcam"
     # Audio — every audible stream (video-embedded + dedicated lanes)
     # becomes a full-timeline stream via sample-exact leading silence,
     # then amix duration=first against a full-length silent base.
@@ -812,10 +842,14 @@ _INTERMEDIATE_A = ("pcm_f32le", ".mkv")
 
 
 def stage_windows(plan: dict, clip_paths: dict[str, str],
-                  max_inputs: int | None = None) -> list[tuple[int, int]]:
+                  max_inputs: int | None = None,
+                  max_frames: int | None = None
+                  ) -> list[tuple[int, int]]:
     """Greedy (start, end) tl-frame windows with <= max_inputs unique
-    sources each. Ends land on activity boundaries so windows stay as
-    large as the input budget allows."""
+    sources each — and <= max_frames tl frames each when given (the
+    I5 camera expression bound segments active-camera programs so no
+    emitted table overflows its budget). Ends land on activity
+    boundaries so windows stay as large as the input budget allows."""
     if max_inputs is None:
         max_inputs = STAGE_MAX_INPUTS
     tl_fps = Fraction(plan["fps_num"], plan["fps_den"])
@@ -869,6 +903,11 @@ def stage_windows(plan: dict, clip_paths: dict[str, str],
             M = b
         if M <= F:
             M = F + 1  # degenerate single-frame window; cannot be empty
+        if max_frames is not None and M - F > max_frames:
+            # Frame-count cap (I5 camera table bound): the window
+            # shrinks to a whole-frame boundary; the next stage picks
+            # up exactly where this one ends — no overlap, no gap.
+            M = F + max_frames
         stages.append((int(F), int(M)))
         F = Fraction(M)
     return stages
@@ -946,7 +985,17 @@ def stage_subplan(plan: dict, F: int, M: int) -> dict:
                               c["clip_id"]))
     return {"clips": clips, "audio_clips": audio,
             "program_frames": Mf - Ff,
-            "fps_num": plan["fps_num"], "fps_den": plan["fps_den"]}
+            "fps_num": plan["fps_num"], "fps_den": plan["fps_den"],
+            # I5 — the stage renders [F, M) but evaluates on the
+            # absolute timeline domain: the full-program camera
+            # context/evaluation travel unchanged, and the origin
+            # rebases every emitted table key (N+origin → absolute
+            # tl frame). Follow windows reconstruct identically —
+            # no EMA/dead-zone/hold reset at the boundary.
+            "paths": plan.get("paths"),
+            "camera_ctx": plan.get("camera_ctx"),
+            "camera_eval": plan.get("camera_eval"),
+            "tl_frame_origin": F}
 
 
 def build_stage_argv(ffmpeg: str, plan: dict, paths: dict[str, str],

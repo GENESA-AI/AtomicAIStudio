@@ -758,13 +758,15 @@ def test_legacy_project_neutral(client):
 
 # ── I: honest refusal surfaces ──────────────────────────────────────
 
-def test_check_clip_renderable_camera_refusal():
-    """Enabled camera refuses; disabled/absent is inert."""
+def test_check_clip_renderable_admits_enabled_camera():
+    """I5 — an enabled camera is no longer a per-clip refusal: it
+    renders through the program-level camera admission
+    (``motion_render.program_camera``). check_clip_renderable admits
+    enabled/disabled/absent uniformly."""
     c = {"clip_id": "c1", "occ_end_frame": 72,
          "animation": {"channels": []},
          "camera": {"camera": {"enabled": True, "id": "cam1"}}}
-    with pytest.raises(ValueError, match="camera"):
-        ar.check_clip_renderable(c, Fraction(24, 1))
+    ar.check_clip_renderable(c, Fraction(24, 1))
     for inert in ({"camera": {"enabled": False, "id": "cam1"}},
                   {"camera": None}, {}):
         ar.check_clip_renderable(
@@ -773,25 +775,47 @@ def test_check_clip_renderable_camera_refusal():
              "camera": inert.get("camera")}, Fraction(24, 1))
 
 
-def test_export_validate_refuses_enabled_camera(client):
-    """The adapter validate surface refuses before any render."""
+def test_export_validate_admits_enabled_camera(client):
+    """I5 — the adapter validate surface admits a committed enabled
+    camera on the v2 document (the program-level admission evaluates
+    it); the honest refusal is now the v1-shaped-document guard."""
     from app.adapters import timeline_export as te
     adapter = te.TimelineExportAdapter(None, None, None)
-    edl = {"format": "ade-edl/2",
-           "clips": [{"clip_id": "c1", "occ_end_frame": 72,
-                      "camera": {"camera": {"enabled": True,
-                                            "id": "cam9"}}}]}
-    req = {"profile": "source", "edl": edl}
+    cam = {"camera": {"id": "cam9", "enabled": True,
+                      "spec": {"version": 1,
+                               "channels": {"zoom":
+                                            {"static_value": 2.0,
+                                             "keys": [],
+                                             "enabled": True}},
+                               "path": None}},
+            "follow": None}
+    clip = {"clip_id": "c1", "track_id": "tr1",
+            "start_frames": 0,
+            "timeline_frames": {"num": 24, "den": 1},
+            "in_frame": 0, "out_frame": 24, "sha256": "0" * 64,
+            "source": {"fps_num": 24, "fps_den": 1,
+                       "width": 640, "height": 360},
+            "camera": cam}
+    base = {"timebase": {"num": 24, "den": 1},
+            "tracks": [{"id": "tr1", "kind": "video", "position": 0}],
+            "clips": [clip], "camera_timeline": cam}
+    # v2 — full admission runs; an evaluable camera produces no error.
+    req = {"profile": "source",
+           "edl": dict(base, format="ade-edl/2")}
     errs = asyncio.run(adapter.validate(req))
-    assert any("camera" in e for e in errs)
-    edl["clips"][0]["camera"]["camera"]["enabled"] = False
-    assert not any("camera" in e for e in
-                   asyncio.run(adapter.validate(req)))
+    assert not any("camera" in e for e in errs), errs
+    # v1-shaped document + enabled state — the v1 format cannot
+    # express it; refused closed (never a silent pre-camera render).
+    req1 = {"profile": "source",
+            "edl": dict(base, format="ade-edl/1")}
+    errs1 = asyncio.run(adapter.validate(req1))
+    assert any("camera" in e for e in errs1)
 
 
 def test_edl_v2_carries_camera_block(client):
     """Committed camera state serializes on the v2 clip; v1 stays
-    clean of it; the enabled case is refusal state for export."""
+    clean of it; the enabled case is committed-renderable state for
+    export (I5 — it routes the request to the v2 render program)."""
     pid = make_project(client)["id"]
     t = _tl(client, pid)
     cid, sid = _shot_clip(client, pid, t["id"])
