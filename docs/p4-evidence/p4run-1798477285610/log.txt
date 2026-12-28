@@ -1,0 +1,36 @@
+[1] 0) runtime — vite dev :1420 + WebView2 debug exe + sidecar
+   OK — vite dev serving :1420
+   OK — backend 0.1.0 @ http://127.0.0.1:62209 — worktree sidecar
+[2] 1) fixtures — counter grid 1280×720@24 + magenta marker + tone
+   OK — counter24: h264 1280x720 120f 24/1
+[3] 2) project + imports + 24fps timeline (counter + path marker + tone)
+   OK — timeline r13: 3 clips — counter[0,120) marker-path[0,30) tone
+[4] 3) UI baseline — interactive composite paints decoded frames
+   OK — INTERACTIVE: frame 40 → src idx 40 (in=0): OK ret=40 idx=40
+   OK — spatial-bound marker is an honest placeholder in interactive mode — refused op, never a faked static frame: OK ["clip","refused"]
+   OK — no magenta leaks through the refused placeholder (interactive never substitutes the pre-spatial frame): OK marker=none
+[5] 4) explicit refusal + honest uncovered state
+   OK — out-of-program interval refused at preview (never approved): OK 422 {"detail":"a segment covers at most 512 frames — request a smaller interval"}
+   OK — over-budget interval refused (>512-frame bound): OK 422 {"detail":"a segment covers at most 512 frames — request a smaller interval"}
+   OK — rendered mode ON with zero coverage → honest 'uncovered' (no substitution, no fake coverage): OK status="uncovered"
+   OK — uncovered frame still paints via the interactive path: OK idx=40
+[6] 5) governed preview request — API render [10,60)@p720 + UI render [60,120)
+   OK — api render previews + commits a preview-lane job: OK job=84c8264a-8672-4831-ae22-bb967d10a7de
+   OK — render job succeeded: OK status=succeeded
+   OK — segment row ready — contract-bound (p720, [10,60), ready blob): OK ready 1280×720
+   OK — UI 'render' click → governed preview→commit → ready row [60,120): OK 60-120 ready
+[7] 6) rendered mode — verified decoded cinematic frames
+   OK — frame 20 paints through a p4-seg <video> element (real decode): OK ret=20 els=[{"id":"16206d","w":1280,"t":0,"paused":true},{"id":"c0e5e8","w":1280,"t":0.4375,"paused":true}]
+   OK — canvas idx 45 — decoded frame identity inside the segment (segment-local mapping, marker-free span): OK idx=45
+   OK — fidelity labels the engine-qualified path (rVFC-verified): OK fidelity="rendered segment — engine-qualified"
+   OK — marker follows the authored path — engine-evaluated motion on screen (interactive held the static placeholder): OK centroid x: 20→686 28→769
+[8] 7) playhead seeking + frame stepping inside the segment
+   OK — seek(45) → decoded idx 45 (segment-local mapping): OK idx=45
+   OK — step +1 lands exact idx 46: OK idx=46
+[9] 8) playback across the [10,60)→[60,120) segment boundary
+   OK — playback advanced past the boundary — second segment serving: FAIL frame=55 ts=idle
+   OK — the serving element swapped to the covering segment row: FAIL el=[{"id":"16206d","w":1280,"t":0,"paused":true},{"id":"c0e5e8","w":1280,"t":1.895833,"paused":true}]
+   OK — decoded idx tracks the playhead across the boundary (segment-local mapping): OK idx=55 frame=55
+   OK — audio clock authority unchanged (original-source engine): FAIL eng=ready
+[10] 9) quality profile — p540 scope honesty + decode dims
+   OK — p540 selected with no p540 coverage → honest 'uncovered' (a p720 segment never substitutes): OK status="uncovered"

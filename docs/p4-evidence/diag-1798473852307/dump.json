@@ -1,0 +1,52 @@
+{
+  "ret": 10,
+  "state": "ready",
+  "fidelity": "interactive — approximate",
+  "canvasWH": [
+    1280,
+    720
+  ],
+  "canvasSize": {
+    "w": 1280,
+    "h": 720
+  },
+  "ops": [
+    {
+      "kind": "clip",
+      "clipId": "07061eea-b836-4121-bf76-dfc01d0bef35",
+      "frameIdx": 10,
+      "refused": null
+    }
+  ],
+  "px_80_130": [
+    0,
+    0,
+    0
+  ],
+  "px_640_360": [
+    0,
+    0,
+    0
+  ],
+  "videos": [
+    {
+      "tid": "p1-src-8378b6",
+      "w": 1280,
+      "rs": 4,
+      "t": 0,
+      "err": null,
+      "src": "blob:http://localhost:1420/49ea77d1-eb73-4117-a422-11fc871be"
+    },
+    {
+      "tid": "p1-src-8378b6",
+      "w": 1280,
+      "rs": 4,
+      "t": 0.4375,
+      "err": null,
+      "src": "blob:http://localhost:1420/dab5c7c9-50bd-458e-9ed7-8e7b914fc"
+    }
+  ],
+  "diags": "",
+  "segStatus": null,
+  "transport": "null"
+}

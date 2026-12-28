@@ -1,0 +1,317 @@
+{
+  "run": "p4run-1798478877239",
+  "checks": [
+    [
+      "INTERACTIVE: frame 40 → src idx 40 (in=0)",
+      true,
+      "ret=40 idx=40"
+    ],
+    [
+      "spatial-bound marker is an honest placeholder in interactive mode — refused op, never a faked static frame",
+      true,
+      "[\"clip\",\"refused\"]"
+    ],
+    [
+      "no magenta leaks through the refused placeholder (interactive never substitutes the pre-spatial frame)",
+      true,
+      "marker=none"
+    ],
+    [
+      "out-of-program interval refused at preview (never approved)",
+      true,
+      "422 {\"detail\":\"a segment covers at most 512 frames — request a smaller interval\"}"
+    ],
+    [
+      "over-budget interval refused (>512-frame bound)",
+      true,
+      "422 {\"detail\":\"a segment covers at most 512 frames — request a smaller interval\"}"
+    ],
+    [
+      "rendered mode ON with zero coverage → honest 'uncovered' (no substitution, no fake coverage)",
+      true,
+      "status=\"uncovered\""
+    ],
+    [
+      "uncovered frame still paints via the interactive path",
+      true,
+      "idx=40"
+    ],
+    [
+      "api render previews + commits a preview-lane job",
+      true,
+      "job=b5a8a87b-4b53-4128-8f72-5ed7361e2fbd"
+    ],
+    [
+      "render job succeeded",
+      true,
+      "status=succeeded"
+    ],
+    [
+      "segment row ready — contract-bound (p720, [10,60), ready blob)",
+      true,
+      "ready 1280×720"
+    ],
+    [
+      "UI 'render' click → governed preview→commit → ready row [60,120)",
+      true,
+      "60-120 ready"
+    ],
+    [
+      "frame 20 paints through a p4-seg <video> element (real decode)",
+      true,
+      "ret=20 els=[{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0.020833,\"paused\":true},{\"id\":\"8438cf\",\"w\":1280,\"t\":0.4375,\"paused\":true}]"
+    ],
+    [
+      "canvas idx 45 — decoded frame identity inside the segment (segment-local mapping, marker-free span)",
+      true,
+      "idx=45"
+    ],
+    [
+      "fidelity labels the engine-qualified path (rVFC-verified)",
+      true,
+      "fidelity=\"rendered segment — engine-qualified\""
+    ],
+    [
+      "marker follows the authored path — engine-evaluated motion on screen (interactive held the static placeholder)",
+      true,
+      "centroid x: 20→686 28→769"
+    ],
+    [
+      "seek(45) → decoded idx 45 (segment-local mapping)",
+      true,
+      "idx=45"
+    ],
+    [
+      "step +1 lands exact idx 46",
+      true,
+      "idx=46"
+    ],
+    [
+      "playback advanced past the boundary — second segment serving",
+      true,
+      "frame=67 ts=playing diag={\"ts\":\"idle\",\"btn\":\"enabled\",\"direct\":\"resolved\"}"
+    ],
+    [
+      "the serving element swapped to the covering segment row",
+      true,
+      "el=[{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0.3113,\"paused\":false},{\"id\":\"8438cf\",\"w\":1280,\"t\":2.083333,\"paused\":true}]"
+    ],
+    [
+      "decoded idx tracks the playhead across the boundary (segment-local mapping)",
+      true,
+      "idx=70 frame=70"
+    ],
+    [
+      "audio clock authority unchanged (original-source engine)",
+      true,
+      "eng=playing"
+    ],
+    [
+      "p540 selected with no p540 coverage → honest 'uncovered' (a p720 segment never substitutes)",
+      true,
+      "status=\"uncovered\""
+    ],
+    [
+      "p540 segment serves a 960-wide decode (profile dims real)",
+      true,
+      "idx=45 els=[{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"5e67d5\",\"w\":960,\"t\":1.479166,\"paused\":true}]"
+    ],
+    [
+      "re-select p720 → the 1280-wide segment serves again",
+      true,
+      "idx=45 els=[{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0,\"paused\":true},{\"id\":\"862feb\",\"w\":1280,\"t\":0.604166,\"paused\":true},{\"id\":\"8438cf\",\"w\":1280,\"t\":1.479166,\"paused\":true}]"
+    ],
+    [
+      "identical request → ONE lifecycle row (fingerprint upsert, no duplicate)",
+      true,
+      "rows=1 sha=5b51373ce69e"
+    ],
+    [
+      "re-render landed byte-identical media (CAS dedup — same sha)",
+      true,
+      "5b51373ce69e39fd"
+    ],
+    [
+      "covered frame re-serves from cache (pooled element, exact idx)",
+      true,
+      "idx=45"
+    ],
+    [
+      "both p720 rows now report 'stale' (EDL sha diverged)",
+      true,
+      "[\"10:stale\",\"60:stale\"]"
+    ],
+    [
+      "stale segment file refuses 409 — never serves derived media from an old EDL",
+      true,
+      "409"
+    ],
+    [
+      "stale coverage is NOT served — the coordinator drops the stale row and the interactive path paints honestly",
+      true,
+      "idx=40 fidelity=\"interactive — approximate (unverified frame mapping)\" marker=none"
+    ],
+    [
+      "cancelled render never serves — job + row honest terminal",
+      true,
+      "job=cancelled row=stale cancel=200"
+    ],
+    [
+      "render committed under a moved EDL lands non-ready — obsolete work is never served",
+      true,
+      "job=succeeded row=stale"
+    ],
+    [
+      "assistant default plan: playhead interval + recommended quality",
+      true,
+      "label=\"Render preview frames 0–24 at p720\""
+    ],
+    [
+      "assistant Apply → governed job → ready row [0,24) p720",
+      true,
+      "0-24"
+    ],
+    [
+      "assistant override plan: explicit range + Fast 540p quality",
+      true,
+      "label=\"Render preview frames 80–110 at p540\""
+    ],
+    [
+      "override applies — ready row [80,110) at p540",
+      true,
+      "80-110 p540"
+    ],
+    [
+      "second timeline sees zero segments (rows are timeline-scoped)",
+      true,
+      "0 rows"
+    ],
+    [
+      "segment blob unreachable from another project (404)",
+      true,
+      "404"
+    ],
+    [
+      "segment list unreachable across projects",
+      true,
+      "404"
+    ],
+    [
+      "segment rows survive the restart (ready after boot reconcile)",
+      true,
+      "4 ready rows"
+    ],
+    [
+      "cached blob serves video/mp4 after restart",
+      true,
+      "200"
+    ],
+    [
+      "post-restart: rendered segment decodes + paints idx 45 again",
+      true,
+      "idx=45 els=2"
+    ],
+    [
+      "post-restart: engine-rendered marker present on the authored path (interactive never painted it)",
+      true,
+      "centroid=(686,359)"
+    ]
+  ],
+  "runtime": {
+    "api": "http://127.0.0.1:52675",
+    "ffmpeg_bin": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\backend\\vendor\\ffmpeg\\bin",
+    "exe": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\apps\\desktop\\src-tauri\\target\\debug\\atomic-dream-engine.exe",
+    "data_dir": "C:\\Users\\gwart\\AppData\\Local\\Temp\\atomic-p4-cdp-1798478877239",
+    "ffmpeg_version": "ffmpeg version n9.0.2-48-gd4070a14ce-20261109 Copyright (c) 2000-2026 the FFmpeg developers\r"
+  },
+  "objectives": {
+    "baseline": {
+      "idx": 40,
+      "ops20": [
+        "clip",
+        "refused"
+      ]
+    },
+    "13 refusal": {
+      "oob": 422,
+      "overbound": 422
+    },
+    "9 honesty-uncovered": {
+      "status": "uncovered"
+    },
+    "2 render": {
+      "job": "succeeded",
+      "row": {
+        "id": "8438cf",
+        "frames": "10-60",
+        "sha": "5b51373ce69e"
+      }
+    },
+    "1 governed-approval": {
+      "via": "UI render button",
+      "row": "60-120"
+    },
+    "3 verified-presentation": {
+      "idx": 45,
+      "fidelity": "rendered segment — engine-qualified",
+      "marker": {
+        "at20": [
+          686,
+          359,
+          213480
+        ],
+        "at28": [
+          769,
+          359,
+          183600
+        ]
+      }
+    },
+    "4 seek-step": true,
+    "5 boundary-playback": {
+      "frame": 67,
+      "serving": "862feb",
+      "audio": "playing"
+    },
+    "6 profile-select": {
+      "p540": "5e67d5",
+      "width": 960
+    },
+    "7 cache": {
+      "rows": 1,
+      "sha": "5b51373ce69e39fd"
+    },
+    "8 invalidation": {
+      "stale": [
+        "stale",
+        "stale"
+      ]
+    },
+    "9 stale-honesty": {
+      "file": 409,
+      "fidelity": "interactive — approximate (unverified frame mapping)"
+    },
+    "10a cancel": {
+      "job": "cancelled",
+      "row": "stale"
+    },
+    "10b obsolete": {
+      "job": "succeeded",
+      "row": "stale"
+    },
+    "11 assistant": {
+      "default": "0-24 p720",
+      "override": "80-110 p540"
+    },
+    "12 isolation": {
+      "timeline2": 0,
+      "crossProjectFile": 404,
+      "crossProjectList": 404
+    },
+    "14 restart": {
+      "readyRows": 4,
+      "file": 200,
+      "idx": 45
+    }
+  }
+}

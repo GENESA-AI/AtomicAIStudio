@@ -1,0 +1,3 @@
+Error: js: {"exceptionId":1,"text":"Uncaught","lineNumber":0,"columnNumber":54,"scriptId":"168","exception":{"type":"object","subtype":"error","className":"TypeError","description":"TypeError: Cannot read properties of null (reading 'click')\n    at <anonymous>:1:55","objectId":"880443960411187974.3.2"}}
+    at evalJs (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:64:37)
+    at async main (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:677:3)
