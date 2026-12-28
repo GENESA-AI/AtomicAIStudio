@@ -180,10 +180,18 @@ export interface AssistantSession {
    * commits only on explicit approval — never on parsing. */
   previewRequest: {
     label: string;
-    command: "timeline.preview.render" | "timeline.preview.clear";
+    /** P-5 — null when the plan is presentation-only (mode select)
+     * or informational (coverage explain): no governed command. */
+    command: "timeline.preview.render" | "timeline.preview.clear" | null;
     startFrame: number | null;
     endFrame: number | null;
     profile: string | null;
+    /** P-5 — unified hybrid mode to apply on approval (store-level
+     * presentation preference; never a timeline mutation). */
+    mode?: "auto" | "original" | "proxy" | "rendered" | null;
+    /** P-5 — the plan asks for an honest coverage explanation at the
+     * playhead; the panel reads the live coverage map. */
+    coverage?: boolean;
     /** tl frame the plan was pinned to (interpret-time playhead). */
     pinnedFrame: number;
     timelineId: string;
@@ -279,8 +287,17 @@ interface AppState {
    * the interactive composite with its honest approximate label. */
   previewRenderedMode: boolean;
   /** P-4 — quality profile rendered segments are requested/served at;
-   * null = the recommended default (p720). */
+   * null = the recommended default (p720). P-5 — now the unified
+   * hybrid quality: rendered segments AND source proxies decode at
+   * this profile. */
   previewSegmentProfile: string | null;
+  /** P-5 — the unified hybrid preview mode (`atomic-hybrid-
+   * preview/v1`): auto = the recommended automatic selection
+   * (verified rendered > verified proxy > original per interval);
+   * original/proxy/rendered = documented faithful preferences.
+   * "auto" is the default — it never escalates decode cost beyond
+   * verified coverage. */
+  previewMode: "auto" | "original" | "proxy" | "rendered";
   setReady: (v: boolean) => void;
   setWsConnected: (v: boolean) => void;
   setPage: (p: Page) => void;
@@ -317,6 +334,7 @@ interface AppState {
   setPreviewProxyProfile: (p: string | null) => void;
   setPreviewRenderedMode: (v: boolean) => void;
   setPreviewSegmentProfile: (p: string | null) => void;
+  setPreviewMode: (m: "auto" | "original" | "proxy" | "rendered") => void;
   selectEditTrack: (id: string | null) => void;
   selectEditClips: (ids: string[]) => void;
   setPendingEdit: (p: PendingEditProposal | null) => void;
@@ -370,6 +388,7 @@ export const useApp = create<AppState>((set, get) => ({
   previewProxyProfile: null,
   previewRenderedMode: false,
   previewSegmentProfile: null,
+  previewMode: "auto" as const,
   assistantOpen: false,
   assistantSessions: {},
   setReady: (ready) => set({ ready }),
@@ -461,6 +480,7 @@ export const useApp = create<AppState>((set, get) => ({
       previewProxyProfile: null,
       previewRenderedMode: false,
       previewSegmentProfile: null,
+      previewMode: "auto" as const,
       entities: { character: [], world: [], location: [] },
       entityRevisions: {},
       backups: [],
@@ -624,6 +644,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ previewRenderedMode }),
   setPreviewSegmentProfile: (previewSegmentProfile) =>
     set({ previewSegmentProfile }),
+  setPreviewMode: (previewMode) => set({ previewMode }),
   selectEditTrack: (editTrackId) => set({ editTrackId }),
   selectEditClips: (editClipIds) =>
     set((s) => {

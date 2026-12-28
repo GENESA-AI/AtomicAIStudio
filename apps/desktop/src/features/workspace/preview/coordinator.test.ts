@@ -52,9 +52,49 @@ vi.mock("./frameSource", async (importOriginal) => {
     current() { return { draw: {} as CanvasImageSource, w: 320, h: 180 }; }
     dispose() { st.disposed++; }
   }
+  /* P-4/P-5 — fake the segment source the same way: `el` is the
+   * injectable element surface (currentTime → presented frame) the
+   * repaint tests drive; frameAt records the decode request. */
+  class FakeSegment {
+    el: { videoWidth?: number; videoHeight?: number;
+          currentTime: number } | null = null;
+    constructor(
+      readonly projectId: string, readonly timelineId: string,
+      readonly rowId: string, readonly startFrame: number,
+      readonly fpsNum: number, readonly fpsDen: number) {}
+    async frameAt(idx: number, gen: number,
+      isCurrent: (g: number) => boolean) {
+      st.frames.push({ clipKind: "segment", idx });
+      if (st.gate) await st.gate;
+      if (!isCurrent(gen)) return { ok: false, verified: false,
+        reason: "superseded" };
+      return { ok: true, verified: st.verifiedFlag,
+        drawable: { draw: {} as CanvasImageSource, w: 640, h: 360 } };
+    }
+    current() {
+      return this.el
+        ? { draw: {} as CanvasImageSource,
+            w: this.el.videoWidth ?? 640,
+            h: this.el.videoHeight ?? 360 }
+        : null;
+    }
+    element() { return this.el; }
+    dispose() { st.disposed++; }
+  }
   return { ...m,
     VideoFrameSource: FakeVideo, ImageFrameSource: FakeImage,
+    SegmentFrameSource: FakeSegment,
     rvfcSupported: () => true };
+});
+
+/* P-5 — the coverage fetch is mockable per-test; the canonical
+ * planner stays real (its mirror vectors live in hybridSelect.test).
+ * Other client calls stay on the apiFetch mock. */
+const fetchCoverage = vi.hoisted(() => vi.fn());
+vi.mock("./hybridCoverage", async (importOriginal) => {
+  const m = await importOriginal<typeof import("./hybridCoverage")>();
+  return { ...m, fetchCoverage:
+    (...a: unknown[]) => fetchCoverage(...a) };
 });
 
 /* ── fixtures ───────────────────────────────────────────────────── */
@@ -125,6 +165,10 @@ beforeEach(() => {
   st.verifiedFlag = true;
   apiFetch.mockReset();
   apiFetch.mockResolvedValue({ items: [ASSET()], total: 1 });
+  // P-5 — default: no coverage map → the legacy P-4 path applies
+  // (explicit rendered toggle + per-clip proxy select) unchanged.
+  fetchCoverage.mockReset();
+  fetchCoverage.mockResolvedValue(null);
 });
 
 describe("PreviewCoordinator", () => {
@@ -301,5 +345,143 @@ describe("PreviewCoordinator", () => {
       videoWidth: 640, videoHeight: 360, currentTime: 11 / 24 };
     expect(c.repaintPresented(11)).toBe(11);
     expect(presented).toEqual([12, 11]);
+  });
+});
+
+/* ── P-5 — unified hybrid decisions through the coordinator ─────── */
+const SEG = (over: Record<string, unknown> = {}) => ({
+  id: "seg1", timeline_id: "t", timeline_revision: 3,
+  edl_sha256: "e".repeat(64), start_frame: 0, end_frame: 48,
+  fps_num: 24, fps_den: 1, profile: "p720",
+  fingerprint: "f".repeat(64), status: "ready",
+  segment_sha256: "cd".repeat(32), byte_size: 1000,
+  width: 640, height: 360, fps: "24/1", duration_s: 2,
+  codec: "h264", frames: 48, job_id: null, error: null,
+  contract: {},
+  file_url: "/api/projects/p/timelines/t/preview-segments/seg1/file",
+  created_at: "2026-01-01", updated_at: "2026-01-01",
+  ...over,
+});
+
+const IV = (over: Record<string, unknown> = {}) => ({
+  start: 0, end: 96, requires_rendered: false, reasons: [] as string[],
+  original: "eligible", proxy: "missing", rendered: "missing",
+  visual_clips: 1, ...over,
+});
+
+const COV = (ivs: Record<string, unknown>[]) => ({
+  recipe: "atomic-hybrid-preview/v1", project_id: "p",
+  timeline_id: "t", revision: 3, edl_sha256: "e".repeat(64),
+  fps_num: 24, fps_den: 1, profile: "p720",
+  modes: ["auto", "original", "proxy", "rendered"],
+  default_mode: "auto", default_profile: "p720",
+  intervals: ivs,
+  limits: { max_segment_frames: 512, max_queued_jobs: 8,
+    max_pending_frames: 2048, max_request_bytes: 8_388_608,
+    aggregate_cap_bytes: 0, reserve_bytes: 0,
+    prefetch_lookahead_frames: 512, max_auto_requests: 2 },
+});
+
+describe("P-5 — hybrid coverage decisions", () => {
+  it("auto: a rendered-required uncovered frame is honestly unavailable — composite still paints, never silently approximated", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      requires_rendered: true, reasons: ["enabled virtual camera"],
+      original: "ineligible", proxy: "n/a" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    expect(c.mode).toBe("auto");
+    expect(c.sourceFor(5).source).toBe("unavailable");
+    expect(c.sourceFor(5).reason).toContain("virtual camera");
+    expect(await c.requestFrame(5)).toBe(5);   // composite paints
+    expect(c.fidelity).toBe("unavailable — requires rendered preview");
+    // no segment decode was attempted
+    expect(st.frames.some((f) => f.clipKind === "segment")).toBe(false);
+  });
+
+  it("auto: verified rendered coverage serves through the segment path", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({ rendered: "ready" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    await c.refreshSegments([SEG()]);
+    expect(c.sourceFor(10).source).toBe("rendered");
+    expect(await c.requestFrame(10)).toBe(10);
+    expect(st.frames).toContainEqual({ clipKind: "segment", idx: 10 });
+    expect(c.fidelity).toBe("rendered segment — engine-qualified");
+  });
+
+  it("auto: rendered-required coverage appears after a refresh — the latch upgrades immediately", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      requires_rendered: true, reasons: ["cam"],
+      original: "ineligible", proxy: "n/a" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    expect(c.sourceFor(10).source).toBe("unavailable");
+    // coverage + segments land: upgrade to the verified source
+    fetchCoverage.mockResolvedValue(COV([IV({
+      requires_rendered: true, reasons: ["cam"],
+      original: "ineligible", proxy: "n/a", rendered: "ready" })]));
+    await c.refreshCoverage();
+    await c.refreshSegments([SEG()]);
+    expect(c.sourceFor(10).source).toBe("rendered");
+  });
+
+  it("proxy decision: the interactive composite keeps the honest approximate label", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({ proxy: "ready" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    expect(c.sourceFor(5).source).toBe("proxy");
+    expect(await c.requestFrame(5)).toBe(5);
+    expect(c.fidelity).toBe("interactive — approximate");
+    // the segment path never engaged
+    expect(st.frames.some((f) => f.clipKind === "segment")).toBe(false);
+  });
+
+  it("original mode never serves proxy or rendered rows", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      proxy: "ready", rendered: "ready" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setMode("original");
+    await c.refreshSegments([SEG()]);
+    expect(c.sourceFor(5).source).toBe("original");
+    expect(await c.requestFrame(5)).toBe(5);
+    expect(st.frames).toContainEqual({ clipKind: "video", idx: 5 });
+    expect(st.frames.some((f) => f.clipKind === "segment")).toBe(false);
+  });
+
+  it("bounded prefetch never issues the same governed request twice "
+    + "before its row lands (concurrent refresh-event dedupe)",
+    async () => {
+      fetchCoverage.mockResolvedValue(COV([IV({
+        requires_rendered: true, reasons: ["spatial"],
+        original: "ineligible", proxy: "n/a" })]));
+      const c = new PreviewCoordinator();
+      await c.attach(recCtx(), DETAIL(), "p");
+      const issued: [number, number][] = [];
+      const req = (s: number, e: number) =>
+        Promise.resolve(issued.push([s, e]));
+      c.maybePrefetch(10, req);          // attach event
+      c.maybePrefetch(10, req);          // racing refresh event — same plan
+      c.maybePrefetch(12, req);          // shifted playhead → overlapping req
+      expect(issued).toHaveLength(1);
+      // once a covering row is observed the issued key prunes; with
+      // coverage re-fetched as ready the plan is empty — no re-issue
+      await c.refreshSegments(
+        [SEG({ start_frame: 10, end_frame: 96, status: "generating" })]);
+      fetchCoverage.mockResolvedValue(COV([IV({
+        requires_rendered: true, reasons: ["spatial"],
+        original: "ineligible", proxy: "n/a", rendered: "ready" })]));
+      await c.refreshCoverage();
+      c.maybePrefetch(10, req);
+      expect(issued).toHaveLength(1);
+    });
+
+  it("no coverage map → the legacy explicit-rendered path is untouched", async () => {
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    expect(c.coverageDoc).toBeNull();
+    c.setRenderedMode(true);
+    await c.refreshSegments([SEG()]);
+    expect(c.segmentFor(10)?.id).toBe("seg1");
   });
 });

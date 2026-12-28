@@ -852,6 +852,56 @@ export interface PreviewSegmentListResponse {
   edl_sha256?: string | null;
 }
 
+/* ── P-5 — atomic-hybrid-preview/v1 canonical coverage map ── */
+
+export type HybridMode = "auto" | "original" | "proxy" | "rendered";
+
+export interface CoverageInterval {
+  /** Half-open global-frame interval [start, end). */
+  start: number;
+  end: number;
+  /** True when committed cinematic content escapes the interactive
+   * composite (enabled spatial binding, enabled clip/timeline-scope
+   * virtual camera) — only a verified rendered segment may serve. */
+  requires_rendered: boolean;
+  reasons: string[];
+  /** "eligible" | "ineligible" — interactive composite on originals. */
+  original: string;
+  /** "ready" | "partial" | "missing" | "n/a" — verified proxy
+   * coverage of every presenting clip's asset at the profile. */
+  proxy: string;
+  /** "ready" | "generating" | "failed" | "stale" | "missing" —
+   * verified rendered coverage of the whole interval at the
+   * profile. */
+  rendered: string;
+  visual_clips: number;
+}
+
+export interface PreviewCoverageDoc {
+  recipe: string;             // "atomic-hybrid-preview/v1"
+  project_id: string;
+  timeline_id: string;
+  revision: number;
+  edl_sha256: string;
+  fps_num: number;
+  fps_den: number;
+  profile: string;
+  modes: string[];
+  default_mode: string;
+  default_profile: string;
+  intervals: CoverageInterval[];
+  limits: {
+    max_segment_frames: number;
+    max_queued_jobs: number;
+    max_pending_frames: number;
+    max_request_bytes: number;
+    aggregate_cap_bytes: number;
+    reserve_bytes: number;
+    prefetch_lookahead_frames: number;
+    max_auto_requests: number;
+  };
+}
+
 export interface RuntimeInstallInfo {
   status: string;
   version?: string;

@@ -130,3 +130,67 @@ describe("planPreview", () => {
     expect(p.ok).toBe(false);
   });
 });
+
+describe("P-5 — unified hybrid mode + coverage intents", () => {
+  it("mode phrasing resolves to the four modes", () => {
+    for (const [s, mode] of [
+      ["preview mode automatic", "auto"],
+      ["preview mode auto", "auto"],
+      ["preview mode original", "original"],
+      ["preview mode proxy", "proxy"],
+      ["switch preview to rendered", "rendered"],
+      ["set preview to original", "original"],
+      ["use proxies", "proxy"],
+      ["prefer proxies", "proxy"],
+      ["automatic preview", "auto"],
+      ["cinematic preview", "rendered"],
+    ] as const) {
+      const i = parsePreviewIntent(s, CTX);
+      expect(i.mode, s).toBe(mode);
+      expect(i.issues, s).toEqual([]);
+    }
+  });
+  it("an unknown mode word is an issue", () => {
+    const i = parsePreviewIntent("preview mode sparkly", CTX);
+    expect(i.mode).toBeNull();
+    expect(i.issues.join()).toMatch(/not a preview mode/i);
+  });
+  it("conflicting mode words are ambiguous", () => {
+    const i = parsePreviewIntent(
+      "preview mode rendered and use proxies", CTX);
+    expect(i.issues.join()).toMatch(/conflicting mode/i);
+  });
+  it("a mode-only plan carries no governed command", () => {
+    const p = planPreview(
+      parsePreviewIntent("preview mode rendered", CTX), PCTX);
+    expect(p.ok).toBe(true);
+    expect(p.mode).toBe("rendered");
+    expect(p.command).toBeNull();
+  });
+  it("mode + render compose into one approved plan", () => {
+    const p = planPreview(parsePreviewIntent(
+      "render preview — preview mode rendered", CTX), PCTX);
+    expect(p.ok).toBe(true);
+    expect(p.mode).toBe("rendered");
+    expect(p.command).toBe("timeline.preview.render");
+  });
+  it("coverage questions answer honestly with no command", () => {
+    for (const s of [
+      "preview coverage",
+      "why is the preview red",
+      "what source is the preview using",
+    ]) {
+      const p = planPreview(parsePreviewIntent(s, CTX), PCTX);
+      expect(p.ok, s).toBe(true);
+      expect(p.coverage, s).toBe(true);
+      expect(p.command, s).toBeNull();
+    }
+  });
+  it("quality words still bind the unified profile", () => {
+    const p = planPreview(parsePreviewIntent(
+      "render preview high — preview mode rendered", CTX), PCTX);
+    expect(p.ok).toBe(true);
+    expect(p.profile).toBe("p1080");
+    expect(p.mode).toBe("rendered");
+  });
+});

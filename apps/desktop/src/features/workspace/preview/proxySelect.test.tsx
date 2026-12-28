@@ -16,12 +16,14 @@ import { useApp } from "../../../stores/appStore";
 
 const apiFetch = vi.fn();
 const listMediaProxies = vi.fn();
+const getPreviewCoverage = vi.fn();
 const fetchAssetObjectUrl = vi.fn(() => Promise.resolve("blob:src"));
 const fetchProxyObjectUrl = vi.fn(() => Promise.resolve("blob:px"));
 const commitCommand = vi.fn(() => Promise.resolve({ revision: 4 }));
 vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
   listMediaProxies: (...a: unknown[]) => listMediaProxies(...a),
+  getPreviewCoverage: (...a: unknown[]) => getPreviewCoverage(...a),
   fetchAssetObjectUrl: (...a: unknown[]) => fetchAssetObjectUrl(...a),
   fetchProxyObjectUrl: (...a: unknown[]) => fetchProxyObjectUrl(...a),
 }));
@@ -136,12 +138,34 @@ const LIST = (rows: MediaProxy[]) => ({
   quota_bytes: 4 * 1024 ** 3, used_bytes: 500_000,
 });
 
+/* P-5 — a canonical coverage doc for the player-level tests: the
+ * intervals classify the whole program as given; the coordinator
+ * decides through it once attached. */
+const COV = (ivOver: Record<string, unknown> = {}) => ({
+  recipe: "atomic-hybrid-preview/v1", project_id: "p",
+  timeline_id: "t", revision: 3, edl_sha256: "e".repeat(64),
+  fps_num: 24, fps_den: 1, profile: "p720",
+  modes: ["auto", "original", "proxy", "rendered"],
+  default_mode: "auto", default_profile: "p720",
+  intervals: [{ start: 0, end: 72, requires_rendered: false,
+    reasons: [], original: "eligible", proxy: "missing",
+    rendered: "missing", visual_clips: 1, ...ivOver }],
+  limits: { max_segment_frames: 512, max_queued_jobs: 8,
+    max_pending_frames: 2048, max_request_bytes: 8_388_608,
+    aggregate_cap_bytes: 0, reserve_bytes: 0,
+    prefetch_lookahead_frames: 512, max_auto_requests: 2 },
+});
+
 beforeEach(() => {
   cleanup();
   st.sources.length = 0;
   st.drawable = { w: 640, h: 360 };
   apiFetch.mockReset();
   listMediaProxies.mockReset();
+  getPreviewCoverage.mockReset();
+  /* P-5 — default: no coverage map (the coordinator's legacy path
+   * stays testable); the unified-mode tests opt in. */
+  getPreviewCoverage.mockResolvedValue(null);
   commitCommand.mockReset();
   commitCommand.mockResolvedValue({ revision: 4 });
   apiFetch.mockImplementation((path: string) => {
@@ -150,6 +174,8 @@ beforeEach(() => {
   });
   listMediaProxies.mockResolvedValue(LIST([PROXY()]));
   useApp.getState().setPreviewProxyProfile(null);
+  useApp.getState().setPreviewMode("auto");
+  useApp.getState().setPreviewSegmentProfile(null);
   useApp.getState().setEditFrame(0);
   useApp.setState({ jobs: {}, projects: [], currentProjectId: null });
 });
@@ -261,47 +287,88 @@ describe("PreviewPlayer — source selector + proxies panel", () => {
     HTMLCanvasElement.prototype.getContext = getCtx as never;
   });
 
-  it("renders Original + profile options with honest availability", async () => {
+  it("P-5 — the unified mode select lists the four selections", async () => {
     render(createElement(PreviewPlayer,
       { detail: DETAIL(), projectId: "p" }));
     await waitFor(() =>
       expect(screen.getByTestId("preview-state").textContent)
         .toBe("ready"));
-    const sel = screen.getByTestId("preview-source") as HTMLSelectElement;
-    expect(sel.value).toBe("original");
+    const sel = screen.getByTestId("preview-mode") as HTMLSelectElement;
+    expect(sel.value).toBe("auto");
     const labels = [...sel.options].map((o) => o.textContent);
-    expect(labels[0]).toBe("Original");
-    expect(labels.join("|")).toContain("Proxy 720p — 1/1");
-    expect(labels.join("|")).toContain("Proxy 1080p — 0/1");
+    expect(labels.join("|")).toContain("Automatic — recommended");
+    expect(labels.join("|")).toContain("Original");
+    expect(labels.join("|")).toContain("Proxy preferred");
+    expect(labels.join("|")).toContain("Rendered");
+    // the unified quality select governs rendered + proxy decode
+    expect(screen.getByTestId("preview-quality")).toBeTruthy();
   });
 
-  it("selecting a ready proxy binds it and reports the note", async () => {
+  it("P-5 — proxy mode binds ready proxies at the unified quality", async () => {
+    getPreviewCoverage.mockResolvedValue(COV({ proxy: "ready" }));
     render(createElement(PreviewPlayer,
       { detail: DETAIL(), projectId: "p" }));
     await waitFor(() =>
       expect(screen.getByTestId("preview-state").textContent)
         .toBe("ready"));
-    const sel = screen.getByTestId("preview-source");
-    fireEvent.change(sel, { target: { value: "p720" } });
+    const sel = screen.getByTestId("preview-mode");
+    fireEvent.change(sel, { target: { value: "proxy" } });
     await waitFor(() =>
-      expect(screen.getByTestId("proxy-note").textContent)
-        .toContain("p720"));
-    expect(useApp.getState().previewProxyProfile).toBe("p720");
+      expect(screen.getByTestId("mode-note").textContent)
+        .toContain("Proxy preferred"));
+    expect(useApp.getState().previewMode).toBe("proxy");
+    // p720 is the unified default quality → row px1 binds
     await waitFor(() =>
       expect(st.sources.at(-1)?.proxyId).toBe("px1"));
   });
 
-  it("selecting a profile with no ready proxy refuses honestly", async () => {
+  it("P-5 — proxy mode with no coverage falls back to original honestly", async () => {
+    getPreviewCoverage.mockResolvedValue(COV({ proxy: "missing" }));
     render(createElement(PreviewPlayer,
       { detail: DETAIL(), projectId: "p" }));
     await waitFor(() =>
       expect(screen.getByTestId("preview-state").textContent)
         .toBe("ready"));
-    const sel = screen.getByTestId("preview-source");
-    fireEvent.change(sel, { target: { value: "p1080" } });
+    const sel = screen.getByTestId("preview-mode");
+    fireEvent.change(sel, { target: { value: "proxy" } });
     await waitFor(() =>
-      expect(screen.getByTestId("preview-diags").textContent)
-        .toContain("notice"));
+      expect(screen.getByTestId("segment-status").textContent)
+        .toContain("original"));
+    // documented faithful fallback — never a refused placeholder
+    await waitFor(() =>
+      expect(st.sources.at(-1)?.proxyId).toBeNull());
+  });
+
+  it("P-5 — rendered-required coverage shows the honest unavailable state", async () => {
+    getPreviewCoverage.mockResolvedValue(COV({
+      requires_rendered: true, reasons: ["enabled virtual camera"],
+      original: "ineligible", proxy: "n/a" }));
+    render(createElement(PreviewPlayer,
+      { detail: DETAIL(), projectId: "p" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-state").textContent)
+        .toBe("ready"));
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-fidelity").textContent)
+        .toContain("unavailable — requires rendered preview"));
+    expect(screen.getByTestId("unavailable-note")).toBeTruthy();
+    // the coverage strip marks the interval red (requires-rendered)
+    expect(screen.getByTestId("coverage-iv-0")
+      .getAttribute("data-kind")).toBe("unavailable");
+  });
+
+  it("P-5 — the coverage strip renders the canonical intervals", async () => {
+    getPreviewCoverage.mockResolvedValue(COV({ proxy: "ready" }));
+    render(createElement(PreviewPlayer,
+      { detail: DETAIL(), projectId: "p" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-state").textContent)
+        .toBe("ready"));
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-coverage")).toBeTruthy());
+    expect(screen.getByTestId("coverage-iv-0")
+      .getAttribute("data-kind")).toBe("proxy");
+    expect(screen.getByTestId("coverage-playhead")).toBeTruthy();
   });
 
   it("proxies panel: statuses, generate/delete commits, job cancel", async () => {

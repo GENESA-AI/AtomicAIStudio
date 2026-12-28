@@ -3055,6 +3055,32 @@ def preview_segment_file(
     return FileResponse(path, media_type="video/mp4")
 
 
+@api_router.get("/api/projects/{project_id}/timelines/{timeline_id}/preview-coverage")
+def preview_coverage(
+    request: Request, timeline_id: str, profile: str | None = None,
+    project: Project = Depends(get_project), db: Session = Depends(get_db),
+):
+    """P-5 — the canonical `atomic-hybrid-preview/v1` coverage map:
+    per-interval source eligibility (original composite / verified
+    proxy / verified rendered segment), the honest states and the
+    finite prefetch limits. Selection itself is the deterministic
+    rule both sides share — the map is mode-independent."""
+    from app.domain import hybrid_preview as hpd
+    from app.domain import preview as pvd
+    from app.domain import timeline as tld
+    try:
+        tl = tld.get_timeline(db, project.id, timeline_id)
+    except KeyError:
+        raise HTTPException(404, "timeline not found in this project")
+    prof = profile or pvd.DEFAULT_PROFILE
+    if prof not in pvd.PROFILES:
+        raise HTTPException(422, "profile must be one of "
+                             + ", ".join(sorted(pvd.PROFILES)))
+    return hpd.coverage_doc(
+        session=db, tl=tl, storage=request.app.state.storage,
+        profile=prof)
+
+
 @api_router.post("/api/projects/{project_id}/assets/upload-source")
 async def upload_source_image(
     request: Request,

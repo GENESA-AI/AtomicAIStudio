@@ -235,6 +235,17 @@ export async function fetchSegmentObjectUrl(
     mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
 }
 
+/** P-5 — the canonical `atomic-hybrid-preview/v1` coverage map for
+ * one timeline at a quality profile: per-interval source eligibility
+ * + honest states + the finite prefetch limits. */
+export async function getPreviewCoverage(
+  projectId: string, timelineId: string, profile?: string,
+): Promise<import("./types").PreviewCoverageDoc> {
+  return apiFetch(
+    `/api/projects/${projectId}/timelines/${timelineId}`
+    + `/preview-coverage${profile ? `?profile=${profile}` : ""}`);
+}
+
 /** Same authenticated fetch, returning raw bytes — for consumers that
  * decode rather than display (N2-F audio preview). Avoids the
  * blob-URL → fetch round-trip, which WebView2's custom scheme cannot
