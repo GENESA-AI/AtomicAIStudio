@@ -806,6 +806,52 @@ export interface ProxyListResponse {
   admission?: { admitted: boolean; reasons: string[] };
 }
 
+/** P-4 — a rendered preview-segment lifecycle row. The segment is a
+ * video-only H.264/MP4 render of one half-open global-frame interval
+ * of the committed timeline, produced under the versioned
+ * previewsegment/v1 contract by the canonical i5render/v1 engine. */
+export interface PreviewSegment {
+  id: string;
+  timeline_id: string;
+  timeline_revision: number;
+  edl_sha256: string;
+  /** Half-open global-frame interval [start_frame, end_frame). */
+  start_frame: number;
+  end_frame: number;
+  fps_num: number;
+  fps_den: number;
+  profile: string;               // "p540" | "p720" | "p1080"
+  fingerprint: string;
+  /** generating | ready | failed | stale | missing — honest
+   * server-side states, never client guesses. */
+  status: string;
+  segment_sha256: string | null;
+  byte_size: number | null;
+  width: number | null;
+  height: number | null;
+  fps: string | null;
+  duration_s: number | null;
+  codec: string | null;
+  frames: number | null;
+  job_id: string | null;
+  error: string | null;
+  /** Present iff the row is servable (ready + fresh + verified). */
+  file_url: string | null;
+  contract: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface PreviewSegmentListResponse {
+  segments: PreviewSegment[];
+  profiles?: Record<string, { label: string; max_h: number }>;
+  default_profile?: string;
+  quota_bytes?: number;
+  used_bytes?: number;
+  max_segment_frames?: number;
+  edl_sha256?: string | null;
+}
+
 export interface RuntimeInstallInfo {
   status: string;
   version?: string;

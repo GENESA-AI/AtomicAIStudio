@@ -8,9 +8,16 @@
  * reach the composite — only the committed `detail` prop paints.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MediaProxy, TimelineDetail } from "../../../api/types";
-import { apiFetch, listMediaProxies } from "../../../api/client";
+import type {
+  MediaProxy, PreviewSegment, TimelineDetail,
+} from "../../../api/types";
+import {
+  apiFetch, listMediaProxies, listPreviewSegments,
+} from "../../../api/client";
 import { commitCommand } from "../../../api/commands";
+import {
+  clearSegments, coveringSegment, pollSegments, requestSegment,
+} from "./previewSegments";
 import { useApp } from "../../../stores/appStore";
 import { fmtTc } from "../timelineMath";
 import { fmtBytes } from "../BackupsPage";
@@ -19,6 +26,7 @@ import {
   PreviewCoordinator, type FidelityLabel, type PreviewState,
 } from "./coordinator";
 import { PreviewTransport, type TransportState } from "./transport";
+import { visualProgramEnd } from "./frameMap";
 import type { Ctx2d } from "./compositor";
 
 /** P-3 — fixed profile menu (mirrors backend proxy.PROFILES). */
@@ -27,6 +35,17 @@ const PROXY_PROFILES = [
   { id: "p720", label: "720p" },
   { id: "p1080", label: "1080p" },
 ];
+
+/** P-4 — segment quality menu (mirrors backend preview.PROFILES;
+ * p720 is the recommended default). */
+const SEGMENT_PROFILES = [
+  { id: "p540", label: "Fast — 540p" },
+  { id: "p720", label: "Balanced — 720p" },
+  { id: "p1080", label: "High — 1080p" },
+];
+/** One render request covers a bounded window from the playhead —
+ * mirrors backend preview.MAX_SEGMENT_FRAMES. */
+const SEGMENT_FRAMES = 512;
 
 export interface PreviewPlayerProps {
   detail: TimelineDetail;
@@ -70,6 +89,16 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
     { used: number; quota: number } | null>(null);
   const [proxyPanel, setProxyPanel] = useState(false);
   const [proxyErr, setProxyErr] = useState<string | null>(null);
+  /* P-4 — rendered-segment mode + rows. */
+  const renderedMode = useApp((s) => s.previewRenderedMode);
+  const setRenderedMode = useApp((s) => s.setPreviewRenderedMode);
+  const segmentProfile = useApp((s) => s.previewSegmentProfile);
+  const setSegmentProfile = useApp((s) => s.setPreviewSegmentProfile);
+  const [segments, setSegments] = useState<PreviewSegment[]>([]);
+  const [segStorage, setSegStorage] = useState<
+    { used: number; quota: number } | null>(null);
+  const [segErr, setSegErr] = useState<string | null>(null);
+  const [segBusy, setSegBusy] = useState(false);
 
   const getEngine = useCallback((): AudioPreviewEngine | null => {
     if (engine) return engine();
@@ -127,6 +156,52 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proxyJobSig]);
 
+  /* P-4 — segment rows for the bound timeline. Re-pulled when a
+   * preview-lane job changes STATE; the coordinator gets them so a
+   * revoked/ready blob is never decoded stale. */
+  const refreshSegmentRows = useCallback(async () => {
+    try {
+      const r = await listPreviewSegments(projectId, detail.id);
+      setSegments(r.segments);
+      setSegStorage(
+        r.used_bytes != null && r.quota_bytes != null
+          ? { used: r.used_bytes, quota: r.quota_bytes } : null);
+      const c = coordRef.current;
+      if (c) {
+        await c.refreshSegments(r.segments);
+        void c.requestFrame(useApp.getState().editFrame);
+      }
+    } catch (e) {
+      setSegErr((e as Error).message);
+    }
+  }, [projectId, detail.id]);
+
+  const segJobSig = Object.values(jobs)
+    .filter((j) => j.adapter_id === "ops.preview.render")
+    .map((j) => `${j.id}:${j.status}`).join("|");
+  const segSigSeen = useRef(false);
+  useEffect(() => {
+    if (!segSigSeen.current) { segSigSeen.current = true; return; }
+    void refreshSegmentRows();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segJobSig]);
+
+  /* P-4 — push the mode/profile selection into the coordinator. */
+  useEffect(() => {
+    const c = coord();
+    c.setRenderedMode(renderedMode);
+    void c.requestFrame(useApp.getState().editFrame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renderedMode]);
+  useEffect(() => {
+    const c = coord();
+    // null store selection = the recommended default (p720) — an
+    // explicit quality, never an any-profile substitution.
+    c.setSegmentProfile(segmentProfile ?? "p720");
+    void c.requestFrame(useApp.getState().editFrame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segmentProfile]);
+
   /* Deletes commit synchronously (no job) — every governed commit
    * bumps the project revision, so it is the honest refresh trigger
    * that also covers proxy-lane mutations outside job tracking. */
@@ -134,6 +209,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
     (s) => s.currentProject()?.revision ?? 0);
   useEffect(() => {
     void refreshProxyRows();
+    void refreshSegmentRows();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectRev]);
 
@@ -176,6 +252,44 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
     void proxyAction(() =>
       apiFetch(`/api/jobs/${jobId}/cancel`, { method: "POST" }));
 
+  /* P-4 — one governed render request covering the playhead (bounded
+   * window, selected profile). The command previews+commits; job
+   * progress rides the jobs store and the row list polls to ready. */
+  const onRenderSegment = () => {
+    setSegErr(null); setSegBusy(true);
+    /* The backend admits the renderable (visible-lane) program only —
+     * an audio tail beyond the last picture frame must never reach
+     * the request. */
+    const start = Math.max(0, Math.min(editFrame, visualEnd - 1));
+    const stop = Math.min(visualEnd, start + SEGMENT_FRAMES);
+    void requestSegment(projectId, detail.id, start, stop, {
+      profile: segmentProfile ?? "p720",
+      revision: revisionOf(),
+    }).then(() => pollSegments(projectId, detail.id, 300_000,
+      (rows) => {
+        setSegments(rows);
+        void coordRef.current?.refreshSegments(rows);
+      })).then(() => refreshSegmentRows())
+      .catch((e) => setSegErr((e as Error).message))
+      .finally(() => setSegBusy(false));
+  };
+  const onClearSegments = () => {
+    setSegErr(null); setSegBusy(true);
+    void clearSegments(projectId, detail.id, revisionOf())
+      .then(() => refreshSegmentRows())
+      .catch((e) => setSegErr((e as Error).message))
+      .finally(() => setSegBusy(false));
+  };
+  const onRenderedModeChange = (on: boolean) => {
+    const t = transportRef.current;
+    if (t && t.state === "playing") setEditFrame(t.pause());
+    setRenderedMode(on);
+  };
+  // Honest coverage status for the current frame + selected profile.
+  const covering = coveringSegment(
+    segments, editFrame, segmentProfile ?? "p720");
+  const segInFlight = segments.filter((s) => s.status === "generating");
+
   /* Attach whenever the committed detail identity or revision changes —
    * the coordinator binds the exact revision; obsolete work is dropped
    * by its generation. */
@@ -195,6 +309,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
         void c.requestFrame(useApp.getState().editFrame);
       }
       void refreshProxyRows();
+      void refreshSegmentRows();
     });
     return () => {
       transportRef.current?.dispose();
@@ -234,6 +349,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
 
   const badge = STATE_BADGE[state];
   const end = coord().programEndFrames;
+  const visualEnd = detail ? visualProgramEnd(detail) : 0;
 
   /* P-3 — video assets used by this timeline (the only proxy-eligible
    * set) and the honest per-profile availability counts for the
@@ -336,6 +452,65 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
             </button>
           </>
         )}
+        {end > 0 && (
+          <>
+            <button data-testid="rendered-mode-toggle"
+              onClick={() => onRenderedModeChange(!renderedMode)}
+              className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                renderedMode
+                  ? "border-teal text-teal"
+                  : "border-line text-muted hover:text-fg"}`}
+              title="Rendered preview: serve engine-rendered segments for covered frames (spatial paths, cameras and every committed effect included — the interactive composite stays the uncovered fallback)">
+              rendered
+            </button>
+            {renderedMode && (
+              <>
+                <select aria-label="Preview quality"
+                  data-testid="segment-profile"
+                  className="rounded border border-line bg-panel px-1 py-0.5 text-[10px] text-muted"
+                  value={segmentProfile ?? "p720"}
+                  onChange={(e) => setSegmentProfile(
+                    e.target.value === "p720" ? null : e.target.value)}
+                  title="Segment quality — Balanced 720p is the recommended default; Fast/High are explicit overrides. Final export is unaffected.">
+                  {SEGMENT_PROFILES.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+                <button data-testid="render-segment"
+                  disabled={segBusy || visualEnd === 0}
+                  onClick={onRenderSegment}
+                  className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted hover:text-teal disabled:opacity-40"
+                  title={`Render frames ${Math.max(0, Math.min(editFrame, visualEnd - 1))}–${Math.min(visualEnd, Math.max(0, Math.min(editFrame, visualEnd - 1)) + SEGMENT_FRAMES)} (bounded request — governed command)`}>
+                  {segBusy ? "working…" : "render"}
+                </button>
+                {segments.length > 0 && (
+                  <button data-testid="clear-segments"
+                    disabled={segBusy}
+                    onClick={onClearSegments}
+                    className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted hover:text-red disabled:opacity-40"
+                    title="Clear every rendered segment of this timeline (derived media only — originals are never touched)">
+                    clear
+                  </button>
+                )}
+                <span className="text-[10px] text-faint"
+                  data-testid="segment-status">
+                  {covering
+                    ? `covered · ${covering.profile} · `
+                      + `${covering.start_frame}–${covering.end_frame}`
+                    : segInFlight.length
+                      ? `${segInFlight.length} rendering…`
+                      : "uncovered"}
+                </span>
+                {segStorage && (
+                  <span className="text-[10px] text-faint"
+                    data-testid="segment-storage">
+                    {fmtBytes(segStorage.used)} / {fmtBytes(segStorage.quota)}
+                  </span>
+                )}
+              </>
+            )}
+          </>
+        )}
       </div>
       <div className="mt-2 flex justify-center bg-black/60 rounded overflow-hidden">
         {canvasPx.w > 0 ? (
@@ -356,6 +531,15 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
           <span className="ml-2 text-amber" data-testid="proxy-note">
             — proxy {proxyProfile} selected; export uses originals
           </span>
+        )}
+        {renderedMode && (
+          <span className="ml-2 text-teal" data-testid="rendered-note">
+            — rendered segments serve covered frames; export is unaffected
+          </span>
+        )}
+        {segErr && (
+          <span className="ml-2 text-red" data-testid="segment-error"
+            title={segErr}>{segErr}</span>
         )}
       </div>
       {proxyPanel && (

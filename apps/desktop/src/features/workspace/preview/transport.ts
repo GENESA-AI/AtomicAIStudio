@@ -38,6 +38,10 @@ export class PreviewTransport {
   private anchorS = 0;          // wall-clock anchor (silent fallback)
   private baseS = 0;            // timeline position at play start
   private playing: HTMLVideoElement[] = [];
+  /** P-4 — the rendered segment element playing the composite, when
+   * the playhead sits inside a served interval. */
+  private playingSeg: HTMLVideoElement | null = null;
+  private playingSegId: string | null = null;
   private lastFrame = -1;
   private disposed = false;
 
@@ -100,16 +104,82 @@ export class PreviewTransport {
       this.lastFrame = f;
       this.coord.repaintPresented(f);
       this.hooks.onSeek?.(f);
+      this.syncSegmentPlayback(f);
     }
     this.correctDrift();
     this.rafId = this.raf(this.tick);
   };
+
+  /** P-4 — keep the covering segment element playing, and ONLY it:
+   * a rendered segment is the whole composite — per-clip videos must
+   * not also play beneath it (that would double-decode). A boundary
+   * crossing swaps elements; an uncovered span pauses the segment and
+   * lets the interactive sources run. */
+  private syncSegmentPlayback(n: number): void {
+    const row = this.coord.segmentRowFor(n);
+    const el = row ? this.coord.segmentEl(n) : null;
+    if (el && row && this.playingSeg !== el) {
+      this.stopClipVideos();
+      const pos = (n - row.start_frame) * row.fps_den / row.fps_num;
+      try { el.currentTime = pos; } catch { /* out-of-range ok */ }
+      el.playbackRate = 1.0;
+      el.play().catch(() => { /* keep-warm failed — frames still draw */ });
+      this.playingSeg = el;
+      this.playingSegId = row.id;
+      return;
+    }
+    if (!el) {
+      if (this.playingSeg) {
+        try { this.playingSeg.pause(); } catch { /* */ }
+        this.playingSeg = null;
+        this.playingSegId = null;
+      }
+      // Uncovered region — clip videos resume under the playhead.
+      this.startClipVideos(n);
+    }
+  }
+
+  private stopClipVideos(): void {
+    for (const v of this.playing) { try { v.pause(); } catch { /* */ } }
+    this.playing = [];
+  }
+
+  /** Start the interactive sources presenting at frame n (uncovered
+   * playback). Mirrors play()'s per-clip loop. */
+  private startClipVideos(n: number): void {
+    if (this.playing.length) return; // already running
+    void this.coord.requestFrame(n).then(() => {
+      for (const op of this.coord.currentOps) {
+        if (op.kind !== "clip") continue;
+        const el = this.coord.videoEl(op.clipId);
+        if (!el || !el.paused) continue;
+        el.currentTime = op.seekS;
+        el.playbackRate = 1.0;
+        el.play().then(() => this.playing.push(el))
+          .catch(() => { /* decode keep-warm failed */ });
+      }
+    });
+  }
 
   /** Drift correction: each playing video's mediaTime should sit at the
    * expected source position; a video drifting past DRIFT_FRAMES is
    * re-seeked to its mapped frame. */
   private correctDrift(): void {
     const n = this.frame();
+    // P-4 — segment playback: expected position is (n − origin)/fps.
+    const segRow = this.coord.segmentRowFor(n);
+    if (this.playingSeg && segRow && this.playingSegId === segRow.id) {
+      const el = this.playingSeg;
+      if (!el.paused && !el.seeking) {
+        const expect = (n - segRow.start_frame)
+          * segRow.fps_den / segRow.fps_num;
+        if (Math.abs(el.currentTime - expect)
+            > DRIFT_FRAMES * segRow.fps_den / segRow.fps_num) {
+          el.currentTime = expect;
+        }
+      }
+      return; // the segment IS the composite — nothing else to correct
+    }
     for (const op of this.coord.currentOps) {
       if (op.kind !== "clip") continue;
       const el = this.coord.videoEl(op.clipId);
@@ -140,31 +210,55 @@ export class PreviewTransport {
     this.live = true;
     this.lastFrame = f;
     // Audio engine authority when it can play — load() is keyed, so a
-    // repeat play re-decodes nothing.
+    // repeat play re-decodes nothing. play() is bounded: a pending
+    // AudioContext resume must not wedge the transport — the monotonic
+    // clock carries the playhead until audio lands.
     const eng = this.getEngine();
     if (eng) {
       try {
         await eng.load(this.detail, this.projectId);
-        await eng.play(this.baseS);
+        await Promise.race([eng.play(this.baseS),
+          new Promise<void>((r) => setTimeout(r, 4000))]);
       } catch { /* audio-less ok — monotonic clock is the fallback */ }
     }
-    // Videos under the playhead begin playing from their mapped point.
-    for (const op of this.coord.currentOps) {
-      if (op.kind !== "clip") continue;
-      const el = this.coord.videoEl(op.clipId);
-      if (!el) continue;
-      el.currentTime = op.seekS;
-      el.playbackRate = 1.0;
-      try { await el.play(); this.playing.push(el); }
-      catch { /* decode keep-warm failed — frames still draw */ }
+    // Videos under the playhead begin playing from their mapped
+    // point — or the covering segment plays the whole composite.
+    // play() is keep-warm, never awaited: a pending media promise
+    // (e.g. WebView2 deferring until canplay) must not block the
+    // transport — the repaint loop draws frames either way.
+    const segRow = this.coord.segmentRowFor(f);
+    if (segRow) {
+      const el = this.coord.segmentEl(f);
+      if (el) {
+        el.currentTime = (f - segRow.start_frame)
+          * segRow.fps_den / segRow.fps_num;
+        el.playbackRate = 1.0;
+        el.play().catch(() => { /* keep-warm failed — frames still draw */ });
+        this.playingSeg = el;
+        this.playingSegId = segRow.id;
+      }
+    } else {
+      for (const op of this.coord.currentOps) {
+        if (op.kind !== "clip") continue;
+        const el = this.coord.videoEl(op.clipId);
+        if (!el) continue;
+        el.currentTime = op.seekS;
+        el.playbackRate = 1.0;
+        el.play().catch(() => { /* decode keep-warm failed — frames still draw */ });
+        this.playing.push(el);
+      }
     }
     this.setState("playing");
     this.rafId = this.raf(this.tick);
   }
 
   private pauseInternal(): number {
-    for (const el of this.playing) { try { el.pause(); } catch { /* */ } }
-    this.playing = [];
+    this.stopClipVideos();
+    if (this.playingSeg) {
+      try { this.playingSeg.pause(); } catch { /* */ }
+      this.playingSeg = null;
+      this.playingSegId = null;
+    }
     const pos = this.positionS();
     this.live = false;
     const eng = this.getEngine();
@@ -262,5 +356,10 @@ export class PreviewTransport {
     if (this.rafId !== null) { this.caf(this.rafId); this.rafId = null; }
     for (const el of this.playing) { try { el.pause(); } catch { /* */ } }
     this.playing = [];
+    if (this.playingSeg) {
+      try { this.playingSeg.pause(); } catch { /* */ }
+      this.playingSeg = null;
+      this.playingSegId = null;
+    }
   }
 }

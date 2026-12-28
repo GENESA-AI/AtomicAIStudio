@@ -56,6 +56,20 @@ export function programEnd(detail: TimelineDetail): number {
   return e;
 }
 
+/** P-4 — the renderable program end: visible PICTURE lanes only (the
+ * backend's preview-segment admission bound — an audio/hidden-lane
+ * tail has no frames to render into a video segment). Distinct from
+ * programEnd: playback still spans the audio tail. */
+export function visualProgramEnd(detail: TimelineDetail): number {
+  let e = 0;
+  for (const c of detail.clips) {
+    const t = detail.tracks.find((x) => x.id === c.track_id);
+    if (!t || !t.visible || t.kind === "audio") continue;
+    e = Math.max(e, occEnd(c, detail.fps_num, detail.fps_den));
+  }
+  return e;
+}
+
 /** Does clip present picture at output frame n? (visible lane, inside
  * occupancy — mirrors the overlay enable='gte(n,S)*lt(n,E)' window). */
 export function clipPresentsAt(

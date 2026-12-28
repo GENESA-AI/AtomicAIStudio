@@ -11,7 +11,7 @@
  * coordinator surfaces the 'interactive (unverified mapping)' label.
  */
 import {
-  fetchAssetObjectUrl, fetchProxyObjectUrl,
+  fetchAssetObjectUrl, fetchProxyObjectUrl, fetchSegmentObjectUrl,
 } from "../../../api/client";
 
 export interface Drawable {
@@ -208,6 +208,160 @@ export class VideoFrameSource {
   }
 }
 
+/** P-4 — a rendered preview segment as a frame source. The element
+ * decodes one segment row's video-only blob. Frame identity is
+ * EXACT and absolute-domain by contract: segment frame index j
+ * presents global timeline frame `startFrame + j` (timestamp policy
+ * 'tl-frame-indexed' — no clip-local re-anchoring, no fps
+ * re-derivation). The same rVFC presented-frame verification applies
+ * — the expected window is [j/fps, (j+1)/fps) at the segment's own
+ * rate (the timeline timebase — the contract binds equal fps). */
+export class SegmentFrameSource {
+  private el: VFCVideo | null = null;
+  private url: string | null = null;
+  private readyP: Promise<void> | null = null;
+  private lastSeek = 0;
+  verified = false;
+
+  constructor(
+    readonly projectId: string,
+    readonly timelineId: string,
+    readonly segmentId: string,
+    /** Absolute tl frame this segment's index 0 presents. */
+    readonly startFrame: number,
+    readonly fpsNum: number,
+    readonly fpsDen: number,
+  ) {}
+
+  prepare(): Promise<void> {
+    if (this.readyP) return this.readyP;
+    this.readyP = (async () => {
+      this.url = await fetchSegmentObjectUrl(
+        this.projectId, this.timelineId, this.segmentId);
+      const el = document.createElement("video") as VFCVideo;
+      el.muted = true;
+      el.playsInline = true;
+      el.preload = "auto";
+      el.style.cssText = "position:fixed;left:-10000px;top:0;"
+        + "width:2px;height:2px;opacity:0;pointer-events:none";
+      el.setAttribute("aria-hidden", "true");
+      el.setAttribute("data-testid",
+        `p4-seg-${this.segmentId.slice(-6)}`);
+      el.src = this.url;
+      document.body.appendChild(el);
+      this.el = el;
+      await new Promise<void>((res, rej) => {
+        const to = setTimeout(() => rej(new Error(
+          "metadata load timed out")), SEEK_TIMEOUT_MS * 3);
+        el.onloadedmetadata = () => { clearTimeout(to); res(); };
+        el.onerror = () => {
+          clearTimeout(to);
+          rej(new Error(`media error ${el.error?.code ?? "?"}`));
+        };
+      });
+    })();
+    return this.readyP;
+  }
+
+  private seekTail: Promise<unknown> = Promise.resolve();
+
+  /** Decode the segment frame presenting absolute tl frame `n`. */
+  async frameAt(
+    n: number, gen: number,
+    isCurrent: (g: number) => boolean,
+  ): Promise<FrameResult> {
+    await this.prepare();
+    if (!isCurrent(gen)) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    const el = this.el;
+    if (!el || el.videoWidth <= 0) {
+      return { ok: false, verified: false,
+        reason: "segment element has no decoded dimensions" };
+    }
+    const run = this.seekTail.then(
+      () => this.seekAndVerify(el, n, gen, isCurrent));
+    this.seekTail = run.catch(() => { /* tail survives results */ });
+    return run;
+  }
+
+  private async seekAndVerify(
+    el: VFCVideo, n: number, gen: number,
+    isCurrent: (g: number) => boolean,
+  ): Promise<FrameResult> {
+    if (this.el !== el || !isCurrent(gen)) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    // Segment-local index — global tl frame minus the segment origin.
+    const j = n - this.startFrame;
+    const target = (j + 0.5) * this.fpsDen / this.fpsNum;
+    const winLo = j * this.fpsDen / this.fpsNum;
+    const winHi = (j + 1) * this.fpsDen / this.fpsNum;
+    this.lastSeek++;
+    const seq = this.lastSeek;
+    let verifyP: Promise<string | null> | null = null;
+    if (typeof el.requestVideoFrameCallback === "function") {
+      verifyP = new Promise<string | null>((res) => {
+        const to = setTimeout(
+          () => res("presented-frame callback never fired — "
+            + "frame identity unverified"),
+          SEEK_TIMEOUT_MS);
+        el.requestVideoFrameCallback!((_n, meta) => {
+          clearTimeout(to);
+          const mt = meta?.mediaTime;
+          const slack = VERIFY_SLACK_FRAMES * this.fpsDen / this.fpsNum;
+          res(typeof mt === "number"
+            && mt >= winLo - slack && mt < winHi + slack
+            ? null : "presented frame outside the expected window");
+        });
+      });
+    }
+    el.currentTime = target;
+    await new Promise<void>((res) => {
+      const to = setTimeout(res, SEEK_TIMEOUT_MS);
+      const done = () => { clearTimeout(to); res(); };
+      el.addEventListener("seeked", done, { once: true });
+    });
+    if (!isCurrent(gen) || seq !== this.lastSeek) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    const verifyFail = verifyP ? await verifyP
+      : "requestVideoFrameCallback unavailable — frame identity unverified";
+    const verified = verifyFail === null;
+    if (!isCurrent(gen) || seq !== this.lastSeek) {
+      return { ok: false, verified: false, reason: "superseded" };
+    }
+    this.verified = verified;
+    return {
+      ok: true, verified,
+      reason: verifyFail ?? undefined,
+      drawable: { draw: el, w: el.videoWidth, h: el.videoHeight },
+    };
+  }
+
+  current(): Drawable | null {
+    const el = this.el;
+    if (!el || el.videoWidth <= 0) return null;
+    return { draw: el, w: el.videoWidth, h: el.videoHeight };
+  }
+
+  element(): VFCVideo | null { return this.el; }
+
+  dispose(): void {
+    const el = this.el;
+    this.el = null;
+    this.readyP = null;
+    if (el) {
+      el.onloadedmetadata = null; el.onerror = null;
+      try { el.pause(); } catch { /* */ }
+      el.remove();
+      el.removeAttribute("src");
+      try { el.load(); } catch { /* */ }
+    }
+    if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
+  }
+}
+
 export class ImageFrameSource {
   private img: HTMLImageElement | null = null;
   private url: string | null = null;
@@ -266,15 +420,17 @@ export class ImageFrameSource {
 export type FrameSource = VideoFrameSource | ImageFrameSource;
 
 /** Bounded LRU pool (Package H): at most `cap` live sources; evicting
- * the least-recently-used disposes element + object URL. */
-export class SourcePool {
-  private sources = new Map<string, FrameSource>();
+ * the least-recently-used disposes element + object URL. Generic over
+ * the source kind — clip sources and P-4 segment sources share the
+ * mechanics but not the frameAt signature. */
+export class SourcePool<T extends { dispose(): void } = FrameSource> {
+  private sources = new Map<string, T>();
   private lru: string[] = [];
 
   constructor(readonly cap: number,
-    private readonly make: (clipId: string) => FrameSource) {}
+    private readonly make: (id: string) => T) {}
 
-  get(clipId: string): FrameSource {
+  get(clipId: string): T {
     let s = this.sources.get(clipId);
     if (!s) {
       s = this.make(clipId);
@@ -290,7 +446,7 @@ export class SourcePool {
   }
 
   /** Existing source without creating/touching LRU. */
-  peek(clipId: string): FrameSource | undefined {
+  peek(clipId: string): T | undefined {
     return this.sources.get(clipId);
   }
 

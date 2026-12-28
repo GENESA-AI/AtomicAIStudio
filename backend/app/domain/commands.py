@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import (
     Asset,
+    AssetFile,
     AssetVersion,
     AuditEvent,
     CommandTransaction,
@@ -183,6 +184,9 @@ SUPPORTED_COMMANDS = {
     "camerafollow.ops",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
+    # P-4 — bounded rendered preview segment (durable job) + governed
+    # cache clear (synchronous, derived media only).
+    "timeline.preview.render", "timeline.preview.clear",
 }
 
 # I3 — animation-editing command → staged op name (anim_store). The
@@ -338,6 +342,8 @@ JOB_COMMANDS = {
     "backup.restore": "ops.backup.restore",
     # C5-B — local supervised-ffmpeg timeline render.
     "timeline.export": "ops.timeline.export",
+    # P-4 — preview-lane rendered segment (i5render/v1 bounded window).
+    "timeline.preview.render": "ops.preview.render",
 }
 
 # Commands that can be safely undone (jobs/compute can never be unspent).
@@ -454,6 +460,11 @@ def _summary(command_type: str, payload: dict) -> str:
                 "preview proxy for a video asset")
     if command_type == "asset.proxy.delete":
         return "Delete derived preview proxies"
+    if command_type == "timeline.preview.render":
+        return (f"Render a {(payload.get('profile') or 'p720')} "
+                "preview segment of this timeline")
+    if command_type == "timeline.preview.clear":
+        return "Clear rendered preview segments"
     if command_type == "backup.export":
         return f"{payload.get('kind', 'backup').capitalize()} project to .atomicpkg"
     if command_type == "backup.import":
@@ -3107,6 +3118,56 @@ def _validate_timeline(session: Session, project: Project,
                 or not (tx.CRF_MIN <= crf <= tx.CRF_MAX)):
             raise CommandError(
                 422, f"crf must be an integer {tx.CRF_MIN}..{tx.CRF_MAX}")
+    elif command_type == "timeline.preview.render":
+        # P-4 — the same refusal matrix the job applies runs at
+        # approval: interval shape, per-segment frame bound, profile,
+        # archived-timeline refusal. Refuse here, never silently at
+        # execution.
+        from app.domain import preview as pvd
+        if tl.status != "active":
+            raise CommandError(422, "timeline is archived")
+        prof = payload.get("profile") or pvd.DEFAULT_PROFILE
+        if prof not in pvd.PROFILES:
+            raise CommandError(
+                422, "profile must be one of "
+                     + ", ".join(sorted(pvd.PROFILES)))
+        try:
+            tld._check_int(payload.get("start_frame"), "start_frame",
+                           0, 1 << 30)
+            tld._check_int(payload.get("end_frame"), "end_frame",
+                           1, 1 << 30)
+        except tld.TimelineError as exc:
+            raise CommandError(422, str(exc)) from exc
+        if payload["end_frame"] <= payload["start_frame"]:
+            raise CommandError(
+                422, "end_frame must be greater than start_frame")
+        if (payload["end_frame"] - payload["start_frame"]
+                > pvd.MAX_SEGMENT_FRAMES):
+            raise CommandError(
+                422, f"a segment covers at most "
+                     f"{pvd.MAX_SEGMENT_FRAMES} frames — request a "
+                     "smaller interval")
+        try:
+            edl = pvd.edl_for(session, tl)
+        except tld.TimelineError as exc:
+            raise CommandError(422, str(exc)) from exc
+        reasons = pvd.admission(
+            edl, payload["start_frame"], payload["end_frame"])
+        if reasons:
+            raise CommandError(422, "; ".join(reasons))
+        in_flight = pvd.in_flight_count(session, project.id)
+        if in_flight >= pvd.MAX_QUEUED_JOBS:
+            raise CommandError(
+                409, f"{in_flight} preview jobs already queued/running "
+                     f"— the per-project bound is {pvd.MAX_QUEUED_JOBS}")
+        pend = pvd.pending_frames(session, project.id)
+        if pend + (payload["end_frame"] - payload["start_frame"]) \
+                > pvd.MAX_PENDING_FRAMES:
+            raise CommandError(
+                409, f"{pend} preview frames already queued — the "
+                     f"aggregate bound is {pvd.MAX_PENDING_FRAMES}")
+    elif command_type == "timeline.preview.clear":
+        pass  # existence resolved above; rows resolved at commit
     elif command_type in ANIM_COMMAND_TYPES:
         # I3 — strict payload fields + the identical staged planner the
         # commit path runs, so a preview shows the real refusal.
@@ -4312,6 +4373,15 @@ def preview(session: Session, project: Project, *, command_type: str, payload: d
                 except tld.TimelineError as exc:
                     # N1-A — honest unsupported-layout refusal at
                     # preview, not a misleading pin or a 500.
+                    out["warnings"].append(str(exc))
+            elif command_type == "timeline.preview.render":
+                # P-4 — same discipline against the canonical v2
+                # render doc's sha (the document the I5 engine pins).
+                try:
+                    from app.domain import preview as pvd
+                    out["resolved_timeline"]["edl_sha256"] = \
+                        pvd.edl_sha(session, tl)
+                except tld.TimelineError as exc:
                     out["warnings"].append(str(exc))
         except CommandError:
             pass
@@ -6927,10 +6997,31 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
 
     elif (command_type.startswith("timeline.")
           # C5-B — export enqueues a durable job; the JOB_COMMANDS
-          # branch below must see it, not _commit_timeline.
-          and command_type != "timeline.export"):
+          # branch below must see it, not _commit_timeline. P-4 —
+          # preview.render likewise; preview.clear is synchronous and
+          # gets its own governed branch.
+          and command_type not in ("timeline.export",
+                                   "timeline.preview.render",
+                                   "timeline.preview.clear")):
         _commit_timeline(session, project, command, command_type, payload,
                          audit)
+
+    elif command_type == "timeline.preview.clear":
+        # P-4 — governed deletion of rendered preview segments:
+        # lifecycle rows + unreferenced CAS blobs only. Derived media
+        # is never original content and never authoritative.
+        if storage is None:
+            raise CommandError(500, "storage unavailable")
+        from app.domain import preview as pvd
+        rows = _preview_segment_rows(session, project, payload)
+        audit["before"]["preview_segments"] = [
+            pvd.out_dict(r) for r in rows]
+        deleted_ids = []
+        for row in rows:
+            deleted_ids.append(
+                pvd.delete_row(session, storage, row)["deleted_row"])
+        audit["after"]["preview_segments"] = []
+        audit["deleted_preview_segment_ids"] = deleted_ids
 
     elif command_type.startswith("anim.preset."):
         _commit_anim_preset(session, project, command, command_type,
@@ -7487,6 +7578,34 @@ def _proxy_delete_rows(session: Session, project: Project,
     return list(rows)
 
 
+def _preview_segment_rows(session: Session, project: Project,
+                          payload: dict) -> list:
+    """Resolve the preview segments a clear command targets — one row
+    by id, or every segment row of one timeline. Project-scoped."""
+    from app.db.models import PreviewSegment
+    tid = payload.get("timeline_id")
+    sid = payload.get("segment_id")
+    if sid:
+        row = session.get(PreviewSegment, sid)
+        if row is None or row.project_id != project.id:
+            raise CommandError(
+                404, "preview segment not found in this project")
+        if tid and row.timeline_id != tid:
+            raise CommandError(
+                422, "segment_id does not belong to this timeline")
+        return [row]
+    if not tid:
+        raise CommandError(422, "timeline_id is required")
+    rows = session.execute(
+        select(PreviewSegment).where(
+            PreviewSegment.project_id == project.id,
+            PreviewSegment.timeline_id == tid)).scalars().all()
+    if not rows:
+        raise CommandError(404, "no preview segments recorded for "
+                                "this timeline")
+    return list(rows)
+
+
 def _job_kind(command_type: str) -> str:
     return {
         "sim.gpu.work": "sim",
@@ -7513,6 +7632,7 @@ def _job_kind(command_type: str) -> str:
         "backup.import": "import",
         "backup.restore": "restore",
         "timeline.export": "export",
+        "timeline.preview.render": "preview",
     }[command_type]
 
 
@@ -7615,6 +7735,90 @@ def _job_request(session: Session, project: Project, command_type: str,
             "profile": profile,
             "crf": payload.get("crf", tx.CRF_DEFAULT),
             "est_output_bytes": tx.est_output_bytes(edl, profile),
+        })
+        return req
+    if command_type == "timeline.preview.render":
+        # P-4 — the versioned contract + derivation fingerprint are
+        # composed at commit against the pinned EDL (execution truth),
+        # never echoed from the preview payload.
+        from app.domain import timeline as tld
+        from app.domain import timeline_export as tx
+        from app.domain import preview as pvd
+        from app.domain.media import binaries, supervise
+        tl = _get_timeline(session, project, payload)
+        exp = payload.get("expected_timeline")
+        if exp is not None and (
+                exp.get("id") != tl.id
+                or exp.get("revision") != tl.revision):
+            raise CommandError(
+                422, "timeline changed since preview — re-preview")
+        try:
+            # P-4 — the canonical render document is always ade-edl/2
+            # (the i5render/v1 composite path's input); its sha is the
+            # segment's staleness identity.
+            edl = pvd.edl_for(session, tl)
+            edl_sha = pvd.edl_sha(session, tl)
+        except tld.TimelineError as exc:
+            raise CommandError(422, str(exc)) from exc
+        exp_sha = payload.get("expected_edl_sha")
+        if exp_sha is not None and exp_sha != edl_sha:
+            raise CommandError(
+                422, "timeline edit-decision list changed since preview"
+                     " — re-preview")
+        start = int(payload["start_frame"])
+        end = int(payload["end_frame"])
+        profile = payload.get("profile") or pvd.DEFAULT_PROFILE
+        reasons = pvd.admission(edl, start, end)
+        if reasons:
+            raise CommandError(422, "; ".join(reasons))
+        ff = binaries.ffmpeg()
+        if ff is None:
+            raise CommandError(
+                422, "ffmpeg unavailable — preview rendering needs the "
+                     "bundled toolchain")
+        fps_num = int(edl.get("timebase", {}).get("num") or tl.fps_num)
+        fps_den = int(edl.get("timebase", {}).get("den") or tl.fps_den)
+        # Target geometry mirrors the adapter: the authoritative
+        # 'source' canvas (max stored-probe dims across contributing
+        # clips, even-rounded) fitted inside the profile box. The
+        # adapter recomputes from fresh probes and refuses on drift.
+        w = h = 0
+        for c in edl.get("clips") or []:
+            ver = session.execute(
+                select(AssetVersion).where(
+                    AssetVersion.sha256 == c["sha256"])).scalars() \
+                .first()
+            meta = ((ver.media_json or {}).get("probe") or {}) \
+                if ver is not None else {}
+            w = max(w, int(meta.get("width") or 0))
+            h = max(h, int(meta.get("height") or 0))
+        w -= w % 2
+        h -= h % 2
+        if w < 2 or h < 2:
+            raise CommandError(
+                422, "timeline has no resolvable source geometry")
+        est_w, est_h = pvd.target_dims(w, h, profile)
+        contract = pvd.contract_for(
+            project_id=project.id, timeline_id=tl.id,
+            timeline_revision=tl.revision, edl_sha256=edl_sha,
+            start_frame=start, end_frame=end,
+            fps_num=fps_num, fps_den=fps_den,
+            width=est_w, height=est_h, profile=profile,
+            encoder=tx.h264_encoder(ff["path"], supervise.run),
+            toolchain=binaries.toolchain_info(),
+            media_sha256s=[c["sha256"] for c in edl.get("clips") or []])
+        req.update({
+            "timeline_id": tl.id,
+            "timeline_revision": tl.revision,
+            "edl": edl,
+            "edl_sha256": edl_sha,
+            "start_frame": start,
+            "end_frame": end,
+            "profile": profile,
+            "fingerprint": pvd.fingerprint(contract),
+            "contract": contract,
+            "est_output_bytes": 8_000_000 // 8
+                * int((end - start) / (fps_num / fps_den) + 1),
         })
         return req
     if command_type == "asset.proxy.generate":

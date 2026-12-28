@@ -70,6 +70,9 @@ class FakeCoord {
   async requestFrame(n: number) { this.requested.push(n); return n; }
   repaintPresented(n: number) { this.repainted.push(n); return n; }
   videoEl(id: string) { return this.video.get(id) ?? null; }
+  /** P-4 — rendered-segment surfaces; the fake has no segments. */
+  segmentRowFor(_n: number) { return null; }
+  segmentEl(_n: number) { return null; }
   async dispose() {}
 }
 

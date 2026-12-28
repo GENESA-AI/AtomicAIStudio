@@ -257,13 +257,18 @@ def is_stale(session: Session, row: MediaProxy) -> bool:
 
 def refcount(session: Session, sha256: str) -> int:
     """Live references to a CAS blob: asset versions + proxy rows +
-    derived manifests (waveform levels inside asset_versions.media_json)."""
+    preview-segment rows + derived manifests (waveform levels inside
+    asset_versions.media_json)."""
+    from app.db.models import PreviewSegment
     n = session.execute(
         select(func.count()).select_from(AssetVersion).where(
             AssetVersion.sha256 == sha256)).scalar() or 0
     n += session.execute(
         select(func.count()).select_from(MediaProxy).where(
             MediaProxy.proxy_sha256 == sha256)).scalar() or 0
+    n += session.execute(
+        select(func.count()).select_from(PreviewSegment).where(
+            PreviewSegment.segment_sha256 == sha256)).scalar() or 0
     n += _media_json_refcount(session, sha256)
     return n
 

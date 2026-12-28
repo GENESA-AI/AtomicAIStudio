@@ -48,6 +48,12 @@ import {
   commitFollow, createFollowPayload, followOpsPayload,
   previewFollow,
 } from "../anim/followBridge";
+import {
+  parsePreviewIntent, planPreview, PREVIEW_TRIGGER,
+  PREVIEW_MAX_SEGMENT_FRAMES,
+} from "./previewAssist";
+import { commitCommand, previewCommand } from "../../../api/commands";
+import { visualProgramEnd } from "../preview/frameMap";
 import { listCameras, listCameraFollows } from "../../../api/client";
 
 /** AVEP-1-I5 — persistent contextual creative assistant.
@@ -114,6 +120,11 @@ export function AssistantPanel() {
     useState<CommandProposal | null>(null);
   const [followLib, setFollowLib] = useState<
     { id: string; camera_id: string }[]>([]);
+  /** AVEP-P4 — the staged preview request's command preview, held
+   * between its Preview and its explicit Apply (a render commits to a
+   * job; a clear commits synchronously). */
+  const [previewStepProposal, setPreviewStepProposal] =
+    useState<CommandProposal | null>(null);
 
   const pid = project?.id;
   const seq = useRef(0);
@@ -258,6 +269,7 @@ export function AssistantPanel() {
     setParsed(null);
     patchSession({ recipeId: id, graphRequest: null, presetRequest: null,
       spatialRequest: null, cameraRequest: null, followRequest: null,
+      previewRequest: null,
       note: discarded, ...(discarded ? { stagedOpsJson: null } : {}) });
   };
 
@@ -564,6 +576,70 @@ export function AssistantPanel() {
         : "follow plan cancelled — nothing was committed" });
   };
 
+  /* AVEP-P4 — preview request execution: ONE governed command
+   * (timeline.preview.render / .clear) with its own preview → Apply.
+   * Timeline-scoped — the plan pins timelineId at interpret time; a
+   * later timeline switch discloses staleness rather than retargeting. */
+  const previewRequestPayload = () => {
+    const r = session.previewRequest;
+    if (!r || !detail || detail.id !== r.timelineId) return null;
+    const payload: Record<string, unknown> = {
+      timeline_id: r.timelineId };
+    if (r.command === "timeline.preview.render") {
+      payload.start_frame = r.startFrame;
+      payload.end_frame = r.endFrame;
+      if (r.profile) payload.profile = r.profile;
+    }
+    return { command: r.command, payload };
+  };
+
+  const previewPreviewStep = () => {
+    const step = previewRequestPayload();
+    if (!project || !step) return;
+    setError(null); setBusy(true); setPreviewStepProposal(null);
+    void previewCommand(project.id, step.command, step.payload)
+      .then(setPreviewStepProposal)
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const applyPreviewStep = () => {
+    const r = session.previewRequest;
+    const step = previewRequestPayload();
+    if (!project || !r || !step || !previewStepProposal) return;
+    const rt = previewStepProposal.resolved_timeline;
+    const rev = useApp.getState().currentProject()?.revision ?? 0;
+    void run(() => commitCommand(project.id, rev, step.command,
+      { ...step.payload,
+        expected_timeline: rt
+          ? { id: rt.id, revision: rt.revision } : undefined,
+        /* the EDL pin matches the backend approval check — a timeline
+         * edit between preview and apply refuses the commit rather
+         * than rendering a superseded composition. */
+        ...(step.command === "timeline.preview.render"
+          ? { expected_edl_sha: rt?.edl_sha256 } : {}) },
+      "assistant"))
+      .then(() => {
+        setPreviewStepProposal(null);
+        patchSession({ previewRequest: null,
+          note: step.command === "timeline.preview.render"
+            ? `render queued — the segment row reports generating → ` +
+              "ready in the Preview panel; playback switches to the " +
+              "rendered range as coverage lands"
+            : "rendered preview cache cleared — derived media only; " +
+              "the timeline and originals are untouched" });
+      });
+  };
+
+  const cancelPreviewPlan = () => {
+    const r = session.previewRequest;
+    if (!r) return;
+    setPreviewStepProposal(null);
+    patchSession({ previewRequest: null,
+      note: "preview request cancelled — nothing was committed" });
+  };
+
   /** AVEP-2-I4 — stage a pinned preset apply from a recommendation or
    * a resolved prompt: same previewOpsList bridge, same session
    * fingerprint, same explicit-approval requirement. */
@@ -582,6 +658,7 @@ export function AssistantPanel() {
         ops: res.ops as Record<string, unknown>[],
         presetId: preset.id, count: res.ops.length },
       graphRequest: null, cameraRequest: null, followRequest: null,
+      previewRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -644,6 +721,46 @@ export function AssistantPanel() {
   const interpret = () => {
     const text = session.prompt.trim();
     if (!text) return;
+    /* AVEP-P4 — prompts addressing the rendered preview ('render
+     * preview', 'clear preview cache', 'preview segments') route to
+     * the bounded preview grammar: action + quality + interval → ONE
+     * governed command. Timeline-scoped (no clip needed); checked
+     * first so explicit preview wording never reaches the clip-
+     * scoped grammars. Ambiguity becomes issues, never mutations. */
+    if (PREVIEW_TRIGGER.test(text) && detail) {
+      /* the renderable program end — audio-tail frames have no
+       * picture and can never satisfy the backend admission bound. */
+      const progEnd = visualProgramEnd(detail);
+      const pinFrame = Math.max(0, Math.min(
+        frame, Math.max(0, progEnd - 1)));
+      const pi = parsePreviewIntent(text, {
+        playheadFrame: pinFrame,
+        programEnd: progEnd,
+        fps: fps || 24 });
+      const pPlan = planPreview(pi, {
+        playheadFrame: pinFrame,
+        programEnd: progEnd,
+        maxSegmentFrames: PREVIEW_MAX_SEGMENT_FRAMES });
+      setParsed({ recipe: null, overrides: {},
+        understood: pi.understood,
+        issues: [...pi.issues, ...pPlan.issues] });
+      if (pPlan.ok && pPlan.command) {
+        const discarded = discardAssistantStaged();
+        setPreviewStepProposal(null);
+        patchSession({
+          graphRequest: null, presetRequest: null,
+          spatialRequest: null, cameraRequest: null,
+          followRequest: null,
+          previewRequest: {
+            label: pPlan.label, command: pPlan.command,
+            startFrame: pPlan.startFrame, endFrame: pPlan.endFrame,
+            profile: pPlan.profile,
+            pinnedFrame: pinFrame, timelineId: detail.id },
+          note: discarded ?? (pPlan.explain.join(" ") || null),
+          ...(discarded ? { stagedOpsJson: null } : {}) });
+      }
+      return;
+    }
     /* AVEP-3-I3 — prompts addressing the virtual camera route to the
      * bounded camera grammar: framing/motion/value/duration/easing/
      * target/assignment → an ORDERED governed plan (create → ops →
@@ -694,6 +811,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null,
           spatialRequest: null, cameraRequest: null,
+          previewRequest: null,
           followRequest: {
             label: fPlan.steps.map((s) => s.label).join(" → "),
             ops: fPlan.ops.map((o) => ({ ...o })),
@@ -740,6 +858,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null,
           spatialRequest: null, followRequest: null,
+          previewRequest: null,
           cameraRequest: {
             label: cPlan.steps.map((s) => s.label).join(" → "),
             ops: cPlan.ops.map((o) => ({ ...o })),
@@ -779,7 +898,7 @@ export function AssistantPanel() {
         setSpatialStepProposal(null);
         patchSession({
           graphRequest: null, presetRequest: null, cameraRequest: null,
-          followRequest: null,
+          followRequest: null, previewRequest: null,
           spatialRequest: {
             label: spPlan.steps.map((s) => s.label).join(" → "),
             geometry: spPlan.geometry as unknown as
@@ -817,7 +936,7 @@ export function AssistantPanel() {
         const discarded = discardAssistantStaged();
         const first = all[0];
         patchSession({ presetRequest: null, cameraRequest: null,
-          followRequest: null,
+          followRequest: null, previewRequest: null,
           graphRequest: {
             label: res.action.label,
             ops: res.action.ops as Record<string, unknown>[],
@@ -849,7 +968,7 @@ export function AssistantPanel() {
       if (!act) return;
       const discarded = discardAssistantStaged();
       patchSession({ presetRequest: null, cameraRequest: null,
-        followRequest: null,
+        followRequest: null, previewRequest: null,
         graphRequest: {
           label: act.label,
           ops: act.ops as Record<string, unknown>[],
@@ -878,7 +997,7 @@ export function AssistantPanel() {
       recipeId: recipe,
       overrides: overrides as Record<string, unknown>,
       graphRequest: null, presetRequest: null, cameraRequest: null,
-      followRequest: null,
+      followRequest: null, previewRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -1519,8 +1638,92 @@ export function AssistantPanel() {
           </section>
         )}
 
-        {/* prompt overrides */}
-        {clip && (
+        {/* AVEP-P4 — rendered-preview request: one governed command
+            pinned at interpret time; previews + commits only on
+            explicit Apply. Timeline-scoped — usable without a clip. */}
+        {session.previewRequest && detail && (
+          <section className="rounded border border-line bg-card p-2"
+            data-testid="assistant-preview-request">
+            <h3 className="text-[10px] font-semibold uppercase text-faint">
+              Rendered preview
+            </h3>
+            <p className="mt-1 text-muted"
+              data-testid="assistant-preview-label">
+              {session.previewRequest.label}
+            </p>
+            {detail.id !== session.previewRequest.timelineId ? (
+              <p className="mt-1 text-amber-300"
+                data-testid="assistant-preview-stale">
+                this request was staged for timeline{" "}
+                {session.previewRequest.timelineId} — the selected
+                timeline changed; it is never retargeted silently.
+                Reselect it to continue, or cancel.
+              </p>
+            ) : (
+              <>
+                {previewStepProposal && (
+                  <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
+                    data-testid="assistant-preview-step-preview">
+                    <p className="text-amber-200">
+                      {previewStepProposal.summary}
+                    </p>
+                    {(previewStepProposal.warnings ?? []).map((w, i) => (
+                      <p key={i} className="mt-0.5 text-amber-300">
+                        {w}</p>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-1.5 flex gap-1">
+                  {previewStepProposal ? (
+                    <button disabled={busy}
+                      onClick={applyPreviewStep}
+                      className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                      data-testid="assistant-preview-apply">
+                      Apply — {
+                        session.previewRequest.command ===
+                          "timeline.preview.clear"
+                          ? "clear segments" : "queue the render"}
+                    </button>
+                  ) : (
+                    <button disabled={busy}
+                      onClick={previewPreviewStep}
+                      className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                      data-testid="assistant-preview-preview-btn">
+                      Preview request
+                    </button>
+                  )}
+                  {previewStepProposal && (
+                    <button disabled={busy}
+                      onClick={() => setPreviewStepProposal(null)}
+                      className="rounded border border-line px-2.5 py-1 text-muted">
+                      Back
+                    </button>
+                  )}
+                  <button disabled={busy}
+                    onClick={cancelPreviewPlan}
+                    className="rounded border border-line px-2.5 py-1
+                      text-faint hover:text-red-300 disabled:opacity-40"
+                    data-testid="assistant-preview-cancel">
+                    Cancel
+                  </button>
+                </div>
+                {session.previewRequest.command ===
+                  "timeline.preview.render" && (
+                  <p className="mt-1 text-[9px] text-faint">
+                    renders decoded frames for the interval at the
+                    chosen quality — approval enqueues one preview-lane
+                    job; coverage lands under rendered mode in the
+                    Preview panel
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {/* prompt overrides — timeline-scoped: preview requests need
+            no clip; animation requests still resolve against one. */}
+        {(clip || detail) && (
           <section className="rounded border border-line bg-card p-2"
             data-testid="assistant-prompt">
             <h3 className="text-[10px] font-semibold uppercase text-faint">
@@ -1531,7 +1734,10 @@ export function AssistantPanel() {
               right” · “use linear” · “rotate 5 degrees” · “replace
               existing keys” · presets: “use a cinematic push-in over
               two seconds, increase scale by 15%, preserve existing
-              rotation”. A prompt is a request, never an approval.
+              rotation” · rendered preview: “render preview”,
+              “render preview high”, “render preview — next 2
+              seconds”, “clear preview cache”. A prompt is a request,
+              never an approval.
             </p>
             <div className="mt-1.5 flex gap-1">
               <input value={session.prompt}
