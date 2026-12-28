@@ -12,7 +12,9 @@ Decoded assertions restate the expected values independently — frame
 count = requested interval length, dims = the documented profile fit
 of the source canvas, content = the synthetic fixture's own colors.
 """
+import re
 import shutil
+import subprocess
 
 import pytest
 
@@ -721,3 +723,215 @@ def test_cancelled_job_leaves_no_ready_row(client, dev_ffmpeg,
     segs = client.get(_segs_url(pid, t["id"])).json()["segments"]
     assert all(s["status"] != "ready" for s in segs)
     assert not any(s["file_url"] for s in segs)
+
+
+@pytest.mark.usefixtures("media_tools")
+def test_corrupted_blob_is_refused_and_reported_missing(client,
+                                                      dev_ffmpeg,
+                                                      tmp_path):
+    """Foreign bytes under the CAS address: content verification fails
+    — the list reports 'missing' (file_url withheld) and the file
+    route refuses 409. Corrupt bytes are never served as the segment."""
+    pid, t = _setup_2clip(client, tmp_path, dev_ffmpeg)
+    assert _render(client, pid, t["id"], 0, 48)["status"] == "succeeded"
+    row = _seg(client, pid, t["id"], 0)
+    blob = _seg_blob_path(client, row)
+    blob.write_bytes(b"\x00" * 7 + blob.read_bytes()[7:])
+    row2 = _seg(client, pid, t["id"], 0)
+    assert row2["status"] == "missing"
+    assert row2["file_url"] is None
+    assert client.get(
+        f"/api/projects/{pid}/timelines/{t['id']}"
+        f"/preview-segments/{row['id']}/file").status_code == 409
+
+
+@pytest.mark.usefixtures("media_tools")
+def test_project_delete_preserves_shared_segment_blob(client,
+                                                      dev_ffmpeg,
+                                                      tmp_path):
+    """Cross-project CAS dedupe: a blob still referenced by ANOTHER
+    project's segment row must survive the deleted project's orphan
+    sweep — reference counting spans every lifecycle row kind."""
+    pid, t = _setup_2clip(client, tmp_path, dev_ffmpeg)
+    assert _render(client, pid, t["id"], 0, 48)["status"] == "succeeded"
+    row = _seg(client, pid, t["id"], 0)
+    sha = row["segment_sha256"]
+    blob = _seg_blob_path(client, row)
+    assert blob.exists()
+
+    pid2 = make_project(client, name="survivor")["id"]
+    t2 = _tl(client, pid2)
+    with client.app.state.session_factory() as s:
+        s.add(PreviewSegment(
+            project_id=pid2, timeline_id=t2["id"], timeline_revision=1,
+            edl_sha256="e" * 64, start_frame=0, end_frame=48,
+            fps_num=24, fps_den=1, profile="p540",
+            fingerprint="f" * 64, contract_json={}, status="ready",
+            segment_sha256=sha, byte_size=row["byte_size"],
+            media_json={}))
+        s.commit()
+
+    _commit(client, pid, "project.delete", {"confirm_name": "Test Project"})
+    assert blob.exists()
+    with client.app.state.session_factory() as s:
+        assert s.get(AssetFile, sha) is not None
+
+
+@pytest.mark.usefixtures("media_tools")
+def test_render_request_size_bound_enforced(client, dev_ffmpeg,
+                                            monkeypatch, tmp_path):
+    """The declared request-payload bound is enforced at commit: a
+    request whose serialized EDL+contract exceeds it refuses honestly
+    instead of queueing an unbounded job."""
+    pid, t = _setup_2clip(client, tmp_path, dev_ffmpeg)
+    monkeypatch.setattr(pvd, "MAX_REQUEST_BYTES", 512)
+    payload = {"timeline_id": t["id"], "start_frame": 0, "end_frame": 24}
+    p = _preview(client, pid, "timeline.preview.render", payload)
+    rt = p["resolved_timeline"]
+    r = _commit(client, pid, "timeline.preview.render",
+                {**payload,
+                 "expected_timeline": {"id": t["id"],
+                                       "revision": rt["revision"]},
+                 "expected_edl_sha": rt["edl_sha256"]},
+                expect=422)
+    assert "bound" in r.json()["detail"]
+
+
+@pytest.mark.usefixtures("media_tools")
+def test_p1080_profile_fit_and_cache_separation(client, dev_ffmpeg,
+                                                tmp_path):
+    """p1080: aspect-preserved fit inside the 1920×1080 box, even
+    rounding, never upscaled — and the same interval at two profiles
+    is two distinct cache rows (a p540 row never substitutes for a
+    p1080 request)."""
+    pid = make_project(client)["id"]
+    t = _tl(client, pid)
+    # 2560×1440 source: the 1080p box bounds it to exactly 1920×1080
+    src = _synth2(dev_ffmpeg, tmp_path / "hi.mp4", dur=1.0, rate=24,
+                  size="2560x1440", color="red")
+    _insert(client, pid, t["id"], _cas_video(client, pid, src, "hi.mp4"))
+    job = _render(client, pid, t["id"], 0, 24, profile="p1080")
+    assert job["status"] == "succeeded", job.get("error")
+    blob = _seg_blob_path(client, _seg(client, pid, t["id"], 0))
+    meta = _probe(blob)
+    assert meta["width"] == 1920 and meta["height"] == 1080
+    assert meta["width"] <= pvd.MAX_WIDTH \
+        and meta["height"] <= pvd.MAX_HEIGHT
+    assert _count_frames(blob) == 24
+
+    # small source at p1080 → source dims (never upscaled); the same
+    # interval at p540 is a second row — profiles never substitute
+    pid2, t2 = _setup_2clip(client, tmp_path, dev_ffmpeg)
+    for prof in ("p540", "p1080"):
+        j = _render(client, pid2, t2["id"], 0, 48, profile=prof)
+        assert j["status"] == "succeeded", j.get("error")
+    segs = client.get(_segs_url(pid2, t2["id"])).json()["segments"]
+    assert len(segs) == 2
+    by_prof = {s["profile"]: s for s in segs}
+    assert by_prof["p540"]["fingerprint"] \
+        != by_prof["p1080"]["fingerprint"]
+    assert by_prof["p540"]["file_url"] != by_prof["p1080"]["file_url"]
+    assert _probe(_seg_blob_path(client, by_prof["p1080"]))["width"] \
+        == 64
+
+
+def _synth_av(ffmpeg, path, *, rate=24):
+    """2 s @ `rate` A/V fixture: red [0,16) green [16,32) blue [32,48)
+    frames + 440 Hz beeps gated to exactly the two switch instants —
+    audio and visual event times are independently measurable."""
+    from app.domain import timeline_export as tx
+    from app.domain.media import supervise
+    enc = tx.h264_encoder(ffmpeg, supervise.run)
+    t1, t2 = 16 / rate, 32 / rate
+    r = subprocess.run(
+        [ffmpeg, "-y", "-v", "error",
+         "-f", "lavfi", "-i", f"color=c=red:s=64x48:r={rate}",
+         "-f", "lavfi", "-i", f"color=c=green:s=64x48:r={rate}",
+         "-f", "lavfi", "-i", f"color=c=blue:s=64x48:r={rate}",
+         "-f", "lavfi", "-i",
+         ("aevalsrc=exprs='sin(440*2*PI*t)*"
+          f"(between(t,{t1},{t1 + 0.08})+between(t,{t2},{t2 + 0.08}))'"
+          ":sample_rate=48000:duration=2"),
+         "-filter_complex",
+         ("[0:v]trim=end_frame=16,setpts=PTS-STARTPTS[a];"
+          "[1:v]trim=end_frame=16,setpts=PTS-STARTPTS[b];"
+          "[2:v]trim=end_frame=16,setpts=PTS-STARTPTS[c];"
+          "[a][b][c]concat=n=3:v=1[v]"),
+         "-map", "[v]", "-map", "3:a",
+         "-c:v", enc, "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+         "-shortest", str(path)],
+        check=False, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return path
+
+
+def _beep_onsets(ffmpeg, path, *, noise="-35dB", d=0.03):
+    """Decoded-audio event times: silence_end instants of a
+    silencedetect pass over the real decoded stream."""
+    r = subprocess.run(
+        [ffmpeg, "-v", "info", "-i", str(path),
+         "-af", f"silencedetect=noise={noise}:d={d}",
+         "-f", "null", "-"],
+        check=False, capture_output=True, text=True, timeout=60)
+    return [float(m.group(1)) for m in
+            re.finditer(r"silence_end: ([0-9.]+)", r.stderr)]
+
+
+def _dominant(img):
+    r, g, b = img.convert("RGB").resize((1, 1)).getpixel((0, 0))
+    return max((r, "r"), (g, "g"), (b, "b"))[1]
+
+
+def _transitions(path):
+    """Decoded visual-event frames: indices where the dominant color
+    changes — independently measured from decoded pixels."""
+    av = pytest.importorskip("av")
+    out = []
+    prev = None
+    with av.open(str(path)) as c:
+        for i, f in enumerate(c.decode(video=0)):
+            dom = _dominant(f.to_image())
+            if prev is not None and dom != prev:
+                out.append(i)
+            prev = dom
+    return out
+
+
+@pytest.mark.usefixtures("media_tools")
+def test_decoded_audio_visual_sync(client, dev_ffmpeg, tmp_path):
+    """Measured A/V correspondence: audio beeps authored at the two
+    color switches are detected in the DECODED source audio; the same
+    switches are detected in the DECODED segment at identical global
+    frames — and the segment carries NO audio stream (the source's
+    audio clock stays the only clock, so no duplicate playback can
+    exist)."""
+    rate = 24
+    src = _synth_av(dev_ffmpeg, tmp_path / "av.mp4", rate=rate)
+
+    # decoded audio events land on the authored frame times
+    onsets = _beep_onsets(dev_ffmpeg, src)
+    assert len(onsets) >= 2, onsets  # the two gated regions detected
+    assert abs(onsets[0] - 16 / rate) < 0.06, onsets
+    assert abs(onsets[1] - 32 / rate) < 0.06, onsets
+
+    # decoded video events land on the authored frames
+    assert _transitions(src) == [16, 32]
+
+    # decoded audio-event time vs decoded visual-event frame time:
+    # per-event deviation within the detection slack
+    for onset, frame in zip(onsets[:2], (16, 32)):
+        assert abs(onset - frame / rate) < 0.06
+
+    pid = make_project(client)["id"]
+    t = _tl(client, pid, fps_num=rate, fps_den=1)
+    _insert(client, pid, t["id"], _cas_video(client, pid, src, "av.mp4"))
+    job = _render(client, pid, t["id"], 8, 40)
+    assert job["status"] == "succeeded", job.get("error")
+
+    blob = _seg_blob_path(client, _seg(client, pid, t["id"], 8))
+    meta = _probe(blob)
+    # the segment is video-only — no secondary audio clock can exist
+    assert meta["audio_streams"] == 0
+    # the two decoded transitions land at segment-local 8 and 24 →
+    # global 16 and 32 — identical to the source's authored events
+    assert _transitions(blob) == [8, 24]

@@ -312,14 +312,22 @@ def project_quota(session: Session, project) -> int:
 
 
 def verify_blob(session: Session, storage, segment_sha256: str) -> str:
-    """cheap existence check first; 'ok' | 'missing'."""
+    """Content verification against the CAS address: 'ok' | 'missing' |
+    'corrupt'. A content-addressed blob is verified only when its bytes
+    hash back to the address — an existing file with foreign bytes is
+    'corrupt', never servable."""
     af = session.get(AssetFile, segment_sha256) if segment_sha256 else None
     if af is None:
         return "missing"
     try:
-        return "ok" if storage.file_path(session, af).exists() else "missing"
+        path = storage.file_path(session, af)
+        if not path.exists():
+            return "missing"
+        from app.domain.storage import hash_file
+        actual, _ = hash_file(path)
     except (FileNotFoundError, ValueError):
         return "missing"
+    return "ok" if actual == segment_sha256 else "corrupt"
 
 
 def is_stale(row: PreviewSegment, current_edl_sha256: str) -> bool:

@@ -3041,12 +3041,15 @@ def preview_segment_file(
         raise HTTPException(
             409, "preview segment is stale — the timeline changed "
                  "since it was rendered; re-render")
-    af = db.get(AssetFile, row.segment_sha256)
-    if af is None:
+    v = pvd.verify_blob(db, request.app.state.storage, row.segment_sha256)
+    if v == "missing":
         raise HTTPException(404, "segment blob missing from CAS")
+    if v == "corrupt":
+        raise HTTPException(
+            409, "segment blob failed content-integrity verification — "
+                 "re-render the segment")
+    af = db.get(AssetFile, row.segment_sha256)
     path = request.app.state.storage.file_path(db, af)
-    if not path.exists():
-        raise HTTPException(404, "segment blob missing on disk")
     row.last_used_at = utcnow()
     db.commit()
     return FileResponse(path, media_type="video/mp4")

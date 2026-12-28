@@ -521,8 +521,8 @@ export class PreviewCoordinator {
     const seg = this.segmentFor(n);
     if (seg) {
       const src = this.segSources.peek(seg.id);
-      const d = (src instanceof SegmentFrameSource)
-        ? (src.current() ?? this.segDrawable) : this.segDrawable;
+      const fresh = src instanceof SegmentFrameSource ? src.current() : null;
+      const d = fresh ?? this.segDrawable;
       this.ops = [];
       /* Hold the last painted composite across a decode gap: a
        * covering element still fetching metadata — or a stale
@@ -533,8 +533,17 @@ export class PreviewCoordinator {
       if (!d || dead) return null;
       this.segDrawable = d;
       this.drawSegment(d);
-      this.hooks.onPresented?.(n);
-      return n;
+      /* A held paint across a decode gap is not a fresh presentation
+       * of n — report the element's actual presented index, never the
+       * requested one, and claim nothing when the paint was held. */
+      if (!fresh) return null;
+      const el = (src as SegmentFrameSource).element();
+      const presented = el
+        ? seg.start_frame
+          + Math.floor(el.currentTime * seg.fps_num / seg.fps_den)
+        : n;
+      this.hooks.onPresented?.(presented);
+      return presented;
     }
     this.segDrawable = null;
     const ops = this.applySelection(compositePlan(detail, ad, n));

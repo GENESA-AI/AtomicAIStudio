@@ -7820,6 +7820,15 @@ def _job_request(session: Session, project: Project, command_type: str,
             "est_output_bytes": 8_000_000 // 8
                 * int((end - start) / (fps_num / fps_den) + 1),
         })
+        # P-4 — the embedded EDL + contract make request size content-
+        # dependent; the declared request bound is enforced, never
+        # merely documented.
+        if len(json.dumps(req, default=str).encode("utf-8")) \
+                > pvd.MAX_REQUEST_BYTES:
+            raise CommandError(
+                422, "preview render request exceeds the "
+                     f"{pvd.MAX_REQUEST_BYTES}-byte bound — "
+                     "split the interval")
         return req
     if command_type == "asset.proxy.generate":
         # P-3 — the versioned contract and derivation fingerprint are
@@ -8423,7 +8432,7 @@ def _job_request(session: Session, project: Project, command_type: str,
 def _delete_project_files(session: Session, project_id: str) -> None:
     """Delete blob files that become unreferenced after a project delete.
     A blob is unreferenced when no remaining AssetVersion points at it."""
-    from app.db.models import AssetFile, AssetVersion, StorageLocation
+    from app.db.models import AssetFile, AssetVersion, PreviewSegment, StorageLocation
 
     referenced = {
         row[0]
@@ -8436,6 +8445,13 @@ def _delete_project_files(session: Session, project_id: str) -> None:
         row[0] for row in session.execute(
             select(MediaProxy.proxy_sha256).where(
                 MediaProxy.proxy_sha256 != "").distinct()).all())
+    # P-4 — identical rule for rendered preview segments: a blob shared
+    # with another project's segment row stays referenced until that
+    # row is deleted.
+    referenced.update(
+        row[0] for row in session.execute(
+            select(PreviewSegment.segment_sha256).where(
+                PreviewSegment.segment_sha256 != "").distinct()).all())
     orphans = session.execute(
         select(AssetFile).where(AssetFile.sha256.notin_(referenced))
     ).scalars().all()
