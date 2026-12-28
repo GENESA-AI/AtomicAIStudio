@@ -80,9 +80,10 @@ export function compositePlan(
       matrix: [1, 0, 0, 1, 0, 0] as Matrix, opacity: 1,
     };
     if (!ad || ad.mode === "refused"
-        // AVEP-3-I1 — a committed ENABLED spatial binding is honest
-        // refusal state: spatial motion rendering is AVEP-3-I5 scope.
-        // The clip is never silently drawn as the pre-spatial result.
+        // AVEP-3-I1/I5 — a committed ENABLED spatial binding renders
+        // in the FFmpeg export; live preview still draws the honest
+        // placeholder (preview-side motion composition is out of I5
+        // scope). Never silently drawn as the pre-spatial result.
         || (c.spatial?.binding?.enabled ?? false)) {
       ops.push({ ...base, kind: "refused" });
       continue;

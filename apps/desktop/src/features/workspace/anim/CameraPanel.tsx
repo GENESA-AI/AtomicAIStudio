@@ -6,9 +6,10 @@
  * cameraspec/v1 library row plus timeline assignments (per-shot
  * override + timeline fallback). Every mutation rides UCC
  * preview → approval → commit — nothing here mutates rows directly.
- * A committed ENABLED camera is an honest refusal state for
- * preview/export until AVEP-3-I5 qualifies rendering; that is
- * surfaced, never hidden — the viewport is schematic.
+ * A committed ENABLED camera renders in the FFmpeg export; live
+ * preview draws without applying it (preview-side camera composition
+ * is out of scope) — surfaced, never hidden; the viewport is
+ * schematic.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -43,8 +44,9 @@ const PARAM_LABEL: Record<string, string> = {
 
 /** Shared status chip — Guided Edit + Professional render this so the
  * resolved camera state is honest on every surface that reads the
- * shared timeline model. An enabled committed camera announces its
- * preview/export refusal rather than implying rendered output. */
+ * shared timeline model. An enabled committed camera announces that
+ * preview draws without applying it — export renders it — rather
+ * than implying rendered output. */
 export function CameraBadge({ clip }: { clip: TimelineClip }) {
   const cam = clip.camera?.camera ?? null;
   if (!cam) return null;
@@ -52,11 +54,11 @@ export function CameraBadge({ clip }: { clip: TimelineClip }) {
     <span
       data-testid="camera-badge"
       title={cam.enabled
-        ? `Camera '${cam.name}' assigned and enabled — preview and ` +
-          "export refuse until AVEP-3-I5 qualifies camera rendering"
+        ? `Camera '${cam.name}' assigned and enabled — preview draws ` +
+          "without applying it; export renders the camera"
         : `Camera '${cam.name}' assigned (disabled — inert)`}
       className={cam.enabled ? "text-amber-300" : "text-faint"}>
-      {cam.enabled ? "◉ camera·refused" : "◉ camera·off"}
+      {cam.enabled ? "◉ camera·preview-off" : "◉ camera·off"}
     </span>
   );
 }
@@ -64,8 +66,8 @@ export function CameraBadge({ clip }: { clip: TimelineClip }) {
 /** Shared follow-status chip — Guided Edit + Professional render this
  * so the resolved follow state is honest on every surface that reads
  * the shared timeline model. An enabled follow on an enabled camera
- * announces its preview/export refusal rather than implying rendered
- * pursuit output. */
+ * announces that preview draws without applying it — export renders
+ * it — rather than implying rendered pursuit output. */
 export function FollowBadge({ clip }: { clip: TimelineClip }) {
   const fol = clip.camera?.follow ?? null;
   const camEnabled = clip.camera?.camera?.enabled ?? false;
@@ -76,12 +78,12 @@ export function FollowBadge({ clip }: { clip: TimelineClip }) {
       data-testid="follow-badge"
       title={live
         ? `Follow '${fol.id.slice(-6)}' enabled on an enabled camera — ` +
-          "preview and export refuse until AVEP-3-I5 qualifies " +
-          "follow rendering"
+          "preview draws without applying it; export renders the " +
+          "follow"
         : `Follow bound to the resolved camera (${fol.enabled
           ? "enabled, camera disabled — inert" : "disabled — inert"})`}
       className={live ? "text-amber-300" : "text-faint"}>
-      {live ? "➤ follow·refused" : "➤ follow·off"}
+      {live ? "➤ follow·preview-off" : "➤ follow·off"}
     </span>
   );
 }
@@ -198,16 +200,16 @@ export function CameraPanel({ clip, detail, clipLocal, busy,
       <p className="mt-1 text-[10px] text-faint">
         Honest 2D framing — translation, zoom and roll in composition
         space; not perspective, depth of field or 3D parallax. An
-        enabled committed camera refuses preview/export until I5; the
-        viewport is schematic.
+        enabled committed camera renders in export — preview draws
+        without applying it; the viewport is schematic.
       </p>
       {cam?.enabled && (
         <p className="mt-1.5 rounded border border-amber-400/40
           bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200"
           data-testid="camera-refusal-note">
-          '{cam.name}' is enabled — preview and export refuse until
-          AVEP-3-I5 qualifies camera rendering. The committed camera is
-          never silently omitted.
+          '{cam.name}' is enabled — the FFmpeg export renders it; live
+          preview draws without applying the camera. The committed
+          camera is never silently omitted.
         </p>
       )}
 
@@ -333,7 +335,7 @@ export function CameraPanel({ clip, detail, clipLocal, busy,
                   expectedCameraRevision: cam.revision })))}
               title={cam.enabled
                 ? "Disable — the camera stays committed but inert"
-                : "Enable — preview/export will refuse (I5 scope)"}
+                : "Enable — export renders it; preview draws without applying"}
               className="rounded border border-line px-2 py-0.5 text-muted
                 hover:text-fg disabled:opacity-40"
               data-testid="camera-enable-toggle">

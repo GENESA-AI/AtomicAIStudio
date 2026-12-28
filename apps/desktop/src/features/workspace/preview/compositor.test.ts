@@ -126,7 +126,8 @@ describe("compositePlan", () => {
     expect(ops).toHaveLength(1);
     expect(ops[0].kind).toBe("refused");
   });
-  it("AVEP-3-I1 — enabled spatial binding refuses; disabled is inert", () => {
+  it("AVEP-3-I1/I5 — enabled spatial binding: preview placeholder; "
+     + "disabled is inert", () => {
     const bound = (enabled: boolean) => CLIP("s", {
       spatial: { version: 1, binding: {
         version: 1, id: "b1", clip_id: "s", path_id: "p1",

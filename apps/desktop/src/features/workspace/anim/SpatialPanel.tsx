@@ -5,9 +5,9 @@
  * Edit + Professional show the shared SpatialBadge) governed
  * inspection + configuration of the canonical path/binding model.
  * Every mutation rides UCC preview → approval → commit — nothing
- * here mutates state directly. An enabled committed binding is an
- * honest refusal state for preview/export until AVEP-3-I5 qualifies
- * rendering; that is surfaced, never hidden.
+ * here mutates state directly. An enabled committed binding renders
+ * in the FFmpeg export; live preview shows the honest refusal
+ * placeholder — surfaced, never hidden.
  */
 
 import { useEffect, useState } from "react";
@@ -25,8 +25,8 @@ import { SpatialEditor } from "./spatial/SpatialEditor";
 
 /** Shared status chip — Guided Edit + Professional render this so the
  * binding state is honest on every surface that reads the shared
- * timeline model. Enabled bindings announce their preview/export
- * refusal rather than implying rendered motion. */
+ * timeline model. Enabled bindings announce the preview refusal
+ * placeholder rather than implying rendered motion. */
 export function SpatialBadge({ clip }: { clip: TimelineClip }) {
   const b = clip.spatial?.binding ?? null;
   if (!b) return null;
@@ -34,13 +34,13 @@ export function SpatialBadge({ clip }: { clip: TimelineClip }) {
     <span
       data-testid="spatial-badge"
       title={b.enabled
-        ? "Spatial motion bound and enabled — preview and export " +
-          "refuse this clip until AVEP-3-I5 qualifies rendering"
+        ? "Spatial motion bound and enabled — preview shows the " +
+          "refusal placeholder; export renders the binding"
         : "Spatial motion bound (disabled — inert)"}
       className={b.enabled
         ? "text-amber-300"
         : "text-faint"}>
-      {b.enabled ? "⤳ spatial·refused" : "⤳ spatial·off"}
+      {b.enabled ? "⤳ spatial·preview-ref" : "⤳ spatial·off"}
     </span>
   );
 }
@@ -108,8 +108,8 @@ export function SpatialPanel({ clip, detail, clipLocal, busy, onChanged }: {
         <p className="mt-1.5 rounded border border-amber-400/40
           bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200"
           data-testid="spatial-refusal-note">
-          Enabled binding — preview and export refuse this clip until
-          AVEP-3-I5 qualifies spatial rendering. The clip is never
+          Enabled binding — the FFmpeg export renders it; live
+          preview shows the refusal placeholder. The clip is never
           silently drawn as the pre-spatial result.
         </p>
       )}
@@ -164,7 +164,7 @@ export function SpatialPanel({ clip, detail, clipLocal, busy, onChanged }: {
               onClick={() => void ops(opEnable(clip.id, !b.enabled))}
               title={b.enabled
                 ? "Disable — the binding stays but becomes inert"
-                : "Enable — preview/export will refuse this clip (I5 scope)"}
+                : "Enable — export renders it; preview shows the refusal placeholder"}
               className="rounded border border-line px-2 py-0.5 text-muted
                 hover:text-fg disabled:opacity-40">
               {b.enabled ? "Disable" : "Enable"}
@@ -348,8 +348,9 @@ export function SpatialPanel({ clip, detail, clipLocal, busy, onChanged }: {
 
       {/* AVEP-3-I2 — professional path editor: mounted for the
           selected library path (or the clip's bound path). Committed
-          enabled bindings still refuse preview/export until I5 —
-          the canvas is schematic, not rendered playback. */}
+          enabled bindings render in export; preview shows the refusal
+          placeholder — the canvas is schematic, not rendered
+          playback. */}
       {(() => {
         const editPath = b
           ? boundPath

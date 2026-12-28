@@ -283,6 +283,41 @@ describe("exportEligibility (mirrors v1_layout_reason)", () => {
     expect(exportEligibility(d2).ok).toBe(true);
     expect(exportMode(d2).animated).toBe(0);
   });
+  it("committed enabled spatial/camera state refuses v1 (I5)", () => {
+    // ade-edl/1 cannot express committed motion state — such clips
+    // route to the v2 composite render (mirrors _export_edl). Disabled
+    // or absent state is inert and stays sequential.
+    const bound = { version: 1, binding: {
+      enabled: true, path_id: "p1" } };
+    const d = det([TRACK("v1")], [CLIP("a", { spatial: bound })]);
+    const r = exportEligibility(d);
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/motion|camera/);
+    const m = exportMode(d);
+    expect(m.mode).toBe("composite");
+    expect(m.spatial).toBe(1);
+    expect(m.animated).toBe(0);
+    // disabled binding → sequential
+    const d2 = det([TRACK("v1")], [CLIP("a", {
+      spatial: { version: 1, binding: { enabled: false,
+                                        path_id: "p1" } } })]);
+    expect(exportEligibility(d2).ok).toBe(true);
+    expect(exportMode(d2).spatial).toBe(0);
+    // enabled resolved camera → composite + camera reported
+    const cam = { version: 1, camera: { id: "cam1", name: "C",
+      enabled: true, spec: { version: 1, channels: {}, path: null } },
+      assignment: null, source: "timeline", follow: null };
+    const d3 = det([TRACK("v1")], [CLIP("a", { camera: cam })]);
+    expect(exportEligibility(d3).ok).toBe(false);
+    const m3 = exportMode(d3);
+    expect(m3.mode).toBe("composite");
+    expect(m3.camera).toBe(true);
+    const d4 = det([TRACK("v1")], [CLIP("a", {
+      camera: { ...cam, camera: { ...cam.camera,
+                                  enabled: false } } })]);
+    expect(exportEligibility(d4).ok).toBe(true);
+    expect(exportMode(d4).camera).toBe(false);
+  });
   it("mixed-rate contiguous lane still exports (ceil packing)", () => {
     // 48f@24 (end 48) + 60f@30000/1001 starting at 48 (end 96.048)
     // + 48f@24 packed at ceil(96.048)=97 — contiguous under the rule.

@@ -414,7 +414,7 @@ export function planFollow(
   if (o.enable) {
     ops.push({ op: "fol.enable", enabled: true });
     explain.push("Enable the follow — with an enabled camera, " +
-      "preview/export refuse until AVEP-3-I5 qualifies rendering");
+      "export renders it; preview draws without applying");
   }
 
   if (ops.length) {

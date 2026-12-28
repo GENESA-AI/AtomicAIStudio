@@ -42,7 +42,23 @@ def _integrity(msg: str) -> ValueError:
     return exc
 from app.db.models import AssetFile
 from app.domain.media import binaries, engine, supervise
+from app.domain import motion_render as mr
 from app.domain import timeline_export as tx
+
+
+def _i5_state_present(edl: dict) -> bool:
+    """Any committed ENABLED spatial/camera/follow state in the doc —
+    an ade-edl/1 export cannot express it (the real EDL generator
+    never emits it on v1; this guards a crafted document)."""
+    for c in edl.get("clips") or []:
+        if (((c.get("spatial") or {}).get("binding") or {})
+                .get("enabled")
+                or (((c.get("camera") or {}).get("camera")) or {})
+                .get("enabled")
+                or (((c.get("camera") or {}).get("follow")) or {})
+                .get("enabled")):
+            return True
+    return False
 
 
 class TimelineExportAdapter:
@@ -86,38 +102,12 @@ class TimelineExportAdapter:
             errs.append("edl must be an ade-edl/1 or ade-edl/2 document")
         elif not edl.get("clips"):
             errs.append("timeline has no clips to export")
-        else:
-            for c in edl.get("clips") or []:
-                # AVEP-3-I1 — validate-time surface for the same
-                # refusal run() enforces on every render path.
-                b = ((c.get("spatial") or {}).get("binding")) or {}
-                if b.get("enabled"):
-                    errs.append(
-                        f"clip {c['clip_id']}: an enabled spatial "
-                        "motion binding is committed — spatial "
-                        "rendering is AVEP-3-I5 scope; disable or "
-                        "unbind before export")
-                    break
-                # AVEP-3-I3 — same surface for a committed ENABLED
-                # resolved camera (disabled/unassigned is inert).
-                cb = ((c.get("camera") or {}).get("camera")) or {}
-                if cb.get("enabled"):
-                    errs.append(
-                        f"clip {c['clip_id']}: an enabled camera "
-                        f"('{cb.get('id')}') is committed — camera "
-                        "rendering is AVEP-3-I5 scope; disable the "
-                        "camera or unassign it before export")
-                    break
-                # AVEP-3-I4 — same surface for a committed ENABLED
-                # camera follow bound to the resolved camera.
-                cf = ((c.get("camera") or {}).get("follow")) or {}
-                if cf.get("enabled"):
-                    errs.append(
-                        f"clip {c['clip_id']}: an enabled camera "
-                        f"follow ('{cf.get('id')}') is committed — "
-                        "follow rendering is AVEP-3-I5 scope; disable "
-                        "the follow before export")
-                    break
+        elif fmt != "ade-edl/2" and _i5_state_present(edl):
+            # AVEP-3-I5 — enabled motion/camera state renders only on
+            # the composite path; a v1-shaped document cannot express
+            # it (fail closed — never a silent pre-feature render).
+            errs.append("enabled spatial/camera/follow state requires "
+                        "an ade-edl/2 document — regenerate the export")
         if not errs and fmt == "ade-edl/2":
             try:
                 plan = tx.composite_plan(edl, {})
@@ -129,6 +119,27 @@ class TimelineExportAdapter:
                                 "to composite")
                 elif plan["program_frames"] <= 0:
                     errs.append("composite program has zero duration")
+                else:
+                    # I5 — full camera/follow admission at preview:
+                    # the program evaluates on the declared canvas
+                    # (source dims from the pinned document) so
+                    # 'refuse' fallbacks, singular views and the
+                    # aggregate work bound surface BEFORE the job.
+                    prof = request.get("profile") or "source"
+                    if prof in tx.PROFILES:
+                        tb = edl.get("timebase") or {"num": 24,
+                                                     "den": 1}
+                        pdims = {c["clip_id"]: c.get("source") or {}
+                                 for c in edl.get("clips") or []}
+                        try:
+                            target = tx.composite_canvas(
+                                plan, prof, pdims)
+                            mr.program_camera(
+                                plan, plan["camera_ctx"], target,
+                                Fraction(int(tb["num"]),
+                                         int(tb["den"])))
+                        except ValueError as exc:
+                            errs.append(str(exc))
         return errs
 
     def _source_path(self, session, sha: str, clip_id: str) -> Path:
@@ -208,39 +219,15 @@ class TimelineExportAdapter:
         work.mkdir(parents=True, exist_ok=True)
         out_path = work / f"{handle.job_id}-export.mp4"
         is_v2 = edl.get("format") == "ade-edl/2"
-        # AVEP-3-I1 — a committed ENABLED spatial binding refuses
-        # export on EVERY render path (v1 copy/encode AND v2
-        # composite): the pre-spatial result is never silently
-        # emitted as the spatial result. Disabled/absent bindings
-        # are inert and export normally.
-        for c in clips:
-            _b = ((c.get("spatial") or {}).get("binding")) or {}
-            if _b.get("enabled"):
-                raise ValueError(
-                    f"clip {c['clip_id']}: an enabled spatial motion "
-                    f"binding (path '{_b.get('path_id')}') is "
-                    "committed — spatial motion rendering is "
-                    "AVEP-3-I5 scope; disable or unbind the "
-                    "binding before export")
-            # AVEP-3-I3 — committed ENABLED camera resolution refuses
-            # likewise on every render path; disabled/unassigned is
-            # inert and exports normally.
-            _cb = ((c.get("camera") or {}).get("camera")) or {}
-            if _cb.get("enabled"):
-                raise ValueError(
-                    f"clip {c['clip_id']}: an enabled camera "
-                    f"('{_cb.get('id')}') is committed — camera "
-                    "rendering is AVEP-3-I5 scope; disable the "
-                    "camera or unassign it before export")
-            # AVEP-3-I4 — committed ENABLED camera follow refuses
-            # likewise on every render path; disabled/absent is inert.
-            _cf = ((c.get("camera") or {}).get("follow")) or {}
-            if _cf.get("enabled"):
-                raise ValueError(
-                    f"clip {c['clip_id']}: an enabled camera follow "
-                    f"('{_cf.get('id')}') is committed — follow "
-                    "rendering is AVEP-3-I5 scope; disable the "
-                    "follow before export")
+        # AVEP-3-I5 — enabled motion/camera state renders through the
+        # canonical contract on the composite path. On a v1-shaped
+        # document it cannot exist (the EDL generator routes such
+        # timelines to v2) — a crafted document is refused closed,
+        # never a silent pre-feature render.
+        if not is_v2 and _i5_state_present(edl):
+            raise ValueError(
+                "enabled spatial/camera/follow state requires an "
+                "ade-edl/2 document — regenerate the export")
         yield {"progress": 0.05, "stage": "resolving sources"}
 
         with self._sf() as s:
@@ -353,14 +340,30 @@ class TimelineExportAdapter:
                         "no visible lane holds clips — nothing to composite")
                 target = tx.composite_canvas(plan, profile_name,
                                              probe_by_clip)
+                # AVEP-3-I5 — the camera/follow program evaluates on
+                # the absolute timeline domain against the declared
+                # canvas: this pass IS the render authority (and the
+                # admission surface — 'refuse' fallbacks, singular
+                # views and the aggregate work bound fail here, at
+                # plan time, before any ffmpeg invocation).
+                tl_fps = Fraction(plan["fps_num"], plan["fps_den"])
+                plan["camera_eval"] = mr.program_camera(
+                    plan, plan["camera_ctx"], target, tl_fps)
                 enc = await asyncio.to_thread(
                     tx.h264_encoder, ffmpeg["path"], supervise.run)
                 clip_paths = {c["clip_id"]: short_src(str(p))
                               for c, p in zip(clips, paths)}
+                # An active camera's emitted table is bounded per
+                # stage — longer programs segment by frame count so
+                # every expression stays inside CAMERA_EXPR_BUDGET.
+                cam_eval = plan["camera_eval"]
+                max_frames = (mr.CAMERA_STAGE_MAX_FRAMES
+                              if cam_eval and cam_eval.get("active")
+                              else None)
                 stages = tx.stage_windows(
                     plan, clip_paths,
                     int(os.environ.get("ADE_STAGE_MAX_INPUTS") or 0)
-                    or None)
+                    or None, max_frames=max_frames)
                 if len(stages) <= 1:
                     argv, graph = tx.build_composite_argv(
                         ffmpeg["path"], plan, clip_paths, target, crf,

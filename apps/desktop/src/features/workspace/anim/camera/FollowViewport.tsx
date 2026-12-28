@@ -5,7 +5,8 @@
  * and bounds, the framing anchor + dead zone, the pursuit look-at,
  * the authored camera center and the path-constraint trajectory.
  * It is authoring evaluation — never rendered output; an enabled
- * follow on an enabled camera refuses preview/export until I5.
+ * follow on an enabled camera renders in export while preview draws
+ * without applying it.
  *
  * Gesture (governed — nothing mutates the follow row directly):
  *   drag the framing anchor   → ONE fol.anchor op on pointer-up,

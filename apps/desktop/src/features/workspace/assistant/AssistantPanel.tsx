@@ -1402,8 +1402,8 @@ export function AssistantPanel() {
                     data-testid="assistant-camera-done">
                     plan complete — the camera is disabled (inert);
                     enable it in the Camera panel when the framing is
-                    right — an enabled camera refuses preview/export
-                    until AVEP-3-I5
+                    right — an enabled camera renders in export;
+                    preview draws without applying it
                   </p>
                 )}
               </div>
@@ -1510,8 +1510,8 @@ export function AssistantPanel() {
                   <p className="mt-1 text-teal"
                     data-testid="assistant-follow-done">
                     plan complete — an enabled follow on an enabled
-                    camera refuses preview/export until AVEP-3-I5
-                    qualifies follow rendering
+                    camera renders in export; preview draws without
+                    applying it
                   </p>
                 )}
               </div>

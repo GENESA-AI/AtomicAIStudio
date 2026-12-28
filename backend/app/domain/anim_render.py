@@ -58,6 +58,7 @@ from fractions import Fraction
 from typing import Any
 
 from app.domain import animation as A
+from app.domain import spatial as S
 
 #: Total generated expression text per animated clip — bounds the
 #: filter-script growth for pathological key counts (the script travels
@@ -194,29 +195,10 @@ def _static(ch: A.Channel) -> float:
 def eval_at(ch: A.Channel, t: Fraction | int) -> float:
     """Channel value at frame ``t`` — A.evaluate() for integer t; the
     same canonical segment rules extended to the exact rational domain
-    for source_content's fractional positions (never quantized)."""
-    if isinstance(t, int):
-        return A.evaluate(ch, t)
-    if not ch.enabled or not ch.keys:
-        return _static(ch)
-    keys = ch.keys
-    if t <= keys[0].frame:
-        return keys[0].value
-    if t >= keys[-1].frame:
-        return keys[-1].value
-    hi = 1
-    while keys[hi].frame <= t:
-        hi += 1
-    lo = keys[hi - 1]
-    if lo.interp == "hold":
-        return lo.value
-    u = (t - lo.frame) / (keys[hi].frame - lo.frame)  # exact Fraction
-    if lo.interp == "bezier":
-        # Same canonical evaluation, solved at the rational position.
-        return A.bezier_segment(keys, hi - 1, float(u))
-    if lo.interp == "ease_in_out":
-        u = u * u * (3 - 2 * u)
-    return float(lo.value + u * (keys[hi].value - lo.value))
+    for source_content's fractional positions (never quantized).
+    Delegates to the canonical ``A.evaluate_at`` — one evaluation
+    authority, no renderer-side duplicate."""
+    return A.evaluate_at(ch, t)
 
 
 def _param_value(ch: A.Channel | None, param: str, cf_expr: str,
@@ -415,9 +397,115 @@ def fit_dims(src_w: int, src_h: int, w: int, h: int) -> tuple[int, int]:
 
 
 # ── per-clip render spec ─────────────────────────────────────────────
+#
+# AVEP-3-I5 — an ENABLED spatial binding folds its canonical delta
+# (dx, dy, rotation_delta_deg — ``S.binding_effect`` / ``apply_spatial``
+# semantics) into pos_x/pos_y/rotation_deg: each affected param emits a
+# per-frame evaluated leaf = canonical channel value at the rendered
+# clip-local position + the binding's delta at the binding-domain
+# frame. The channel-position rules are the document boundary's:
+# ``clip_local`` → cf − origin; ``source_content`` → the exact rational
+# source position in_frame + cf·rate (never quantized); reserved
+# domains → static progress. The unchanged affine assembly then
+# applies — anchor, reflection and neutral semantics preserved.
 
 
-def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction
+def _binding_channel_frame(binding: dict, cf: int, ctx: dict):
+    """The binding's channel-domain frame at clip-local ``cf`` —
+    mirrors the store's ``eval_clip_spatial`` routing (the render
+    boundary evaluates ``source_content`` at the exact rational
+    position)."""
+    dom = binding.get("time_domain", "clip_local")
+    if dom == "clip_local":
+        return cf - int(binding.get("origin_tl_frames") or 0)
+    if dom == "source_content":
+        return ctx["in_frame"] + cf * ctx["rate"]
+    return int(binding.get("origin_tl_frames") or 0)
+
+
+def _param_const(ch: A.Channel | None, param: str, cf: int,
+                 ctx: dict) -> float:
+    """The canonical numeric value of ``param`` at clip-local ``cf`` —
+    the same domain routing ``_param_value`` mirrors, evaluated to a
+    constant for spatial-composed table leaves."""
+    if ch is None:
+        return A.PARAMS[param].default
+    animated = (ch.enabled and bool(ch.keys)
+                and ch.time_domain in ("clip_local", "source_content"))
+    if not animated:
+        return _static(ch)
+    if ch.time_domain == "clip_local":
+        return A.evaluate_at(ch, cf - ctx["origins"].get(param, 0))
+    return eval_at(ch, ctx["in_frame"] + cf * ctx["rate"])
+
+
+def _spatial_table(binding: dict, path_doc: S.SpatialPathDoc,
+                   param: str, ch: A.Channel | None, cf_expr: str,
+                   ctx: dict) -> str | None:
+    """Per-frame leaf table for one spatial-composed param — each
+    leaf is the canonical composed value ``base(cf) + delta(cf)``.
+    Returns None when the delta is identically zero over the span —
+    the caller keeps the unchanged expression path so provably-
+    neutral bindings preserve legacy bytes."""
+    span = ctx["span"]
+    cf0 = ctx["cf0"]
+    st = binding
+    if binding.get("time_domain") not in ("clip_local",
+                                          "source_content"):
+        # Reserved domains: only the static progress is defined.
+        st = dict(binding)
+        st["keys"] = []
+    leaves: list[tuple[int, str]] = []
+    any_delta = False
+    for i in range(span):
+        cf = cf0 + i
+        bf = _binding_channel_frame(binding, cf, ctx)
+        ev = S.eval_binding(path_doc, st, bf)
+        base = _param_const(ch, param, cf, ctx)
+        if param == "rotation_deg":
+            d = ev["rotation_delta_deg"]
+        elif param == "pos_x":
+            d = ev["dx"]
+        else:
+            d = ev["dy"]
+        v = base + d
+        if d != 0.0:
+            any_delta = True
+        leaves.append((cf, _num(v)))
+    if not any_delta:
+        return None
+    return _bst(leaves, cf_expr)
+
+
+def channel_is_neutral_constant(ch: A.Channel) -> bool:
+    """True when a committed channel resolves to its parameter's
+    neutral constant at EVERY frame — mirrors ``_param_value``'s
+    static/constant-fold branches exactly (IA-R04 provability):
+    non-animated channels must carry the default static; animated
+    (enabled, keyed, clip_local/source_content) channels must be
+    single-valued with no bezier segment (equal endpoints can arc)."""
+    default = A.PARAMS[ch.param].default
+    animated = (ch.enabled and bool(ch.keys)
+                and ch.time_domain in ("clip_local", "source_content"))
+    if not animated:
+        return _static(ch) == default
+    return (len({k.value for k in ch.keys}) == 1
+            and all(k.interp != "bezier" for k in ch.keys)
+            and ch.keys[0].value == default)
+
+
+def anim_state_neutral(anim: dict[str, Any] | None, clip_id: str
+                       ) -> bool:
+    """True when every committed channel is provably neutral — the
+    clip's transform is then the identity, so the legacy copy path
+    renders it byte-identically (the same neutrality rule
+    ``clip_anim_spec`` applies at emission)."""
+    return all(channel_is_neutral_constant(ch)
+               for ch in parse_channels(anim or {}, clip_id).values())
+
+
+def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction,
+                   paths: dict | None = None
                    ) -> dict[str, Any] | None:
     """Composite-plan video entry → render spec, or None when the clip
     renders identically to the pre-AVEP path (no channels, or every
@@ -426,7 +514,17 @@ def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction
     On None the caller emits the byte-identical legacy chain."""
     anim = c.get("animation") or {}
     channels = parse_channels(anim, c["clip_id"])
-    if not channels:
+    binding = ((c.get("spatial") or {}).get("binding")) or {}
+    sp_doc = None
+    if binding.get("enabled"):
+        raw = (paths or {}).get(binding.get("path_id"))
+        if raw is not None:
+            sp_doc = S.parse_path_geometry(raw)
+        if sp_doc is None:
+            _fail(f"clip {c['clip_id']}: an enabled spatial motion "
+                  "binding's path geometry is not pinned in the "
+                  "document — regenerate the export")
+    if not channels and sp_doc is None:
         return None
     src_fps = Fraction(int(c.get("src_fps_num") or tl_fps.numerator),
                        int(c.get("src_fps_den") or tl_fps.denominator))
@@ -449,6 +547,15 @@ def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction
               f"{fw}x{fh} on a {w}x{h} canvas")
     vals = {p: _param_value(channels.get(p), p, cf_expr, ctx)
             for p in A.PARAMS}
+    if sp_doc is not None:
+        # AVEP-3-I5 — canonical spatial delta composed per frame: the
+        # leaf IS the composed value (channel value + binding delta),
+        # identical to apply_spatial evaluated at that frame.
+        for p in ("pos_x", "pos_y", "rotation_deg"):
+            tbl = _spatial_table(binding, sp_doc, p,
+                                 channels.get(p), cf_expr, ctx)
+            if tbl is not None:
+                vals[p] = tbl
     if all(_is_num(v) and float(v) == A.PARAMS[p].default
            for p, v in vals.items()):
         return None  # neutral — identical to un-animated output
@@ -489,40 +596,45 @@ def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction
             "animated": any(isinstance(v, str) for v in vals.values())}
 
 
-def check_clip_renderable(c: dict, tl_fps: Fraction) -> None:
+def check_clip_renderable(c: dict, tl_fps: Fraction,
+                          paths: dict | None = None) -> None:
     """Plan-time refusal for committed-but-unrenderable states.
 
     Zero scale on ANY rendered clip-local frame: the affine collapses
-    to a point — deterministic refusal, never a silent clamp."""
-    # AVEP-3-I1 — committed ENABLED spatial bindings are unsupported
-    # rendering state: the export refuses honestly rather than
-    # silently emitting the pre-spatial result. Disabled/absent
-    # bindings are inert and export normally.
+    to a point — deterministic refusal, never a silent clamp.
+
+    AVEP-3-I5 — committed ENABLED spatial bindings RENDER through the
+    canonical delta composition; admission here is structural: the
+    binding's path geometry must be pinned in the document and
+    parseable, and its rendered-frame leaves count into the same
+    ANIM_EVAL_FRAMES bound as curve-bearing channels. Camera/follow
+    admission is program-level (``motion_render.program_camera``)."""
     binding = ((c.get("spatial") or {}).get("binding")) or {}
+    spatial_span = 0
     if binding.get("enabled"):
-        _fail(f"clip {c['clip_id']}: an enabled spatial motion "
-              f"binding (path '{binding.get('path_id')}') is "
-              "committed — spatial motion rendering is AVEP-3-I5 "
-              "scope; disable or unbind the binding before export")
-    # AVEP-3-I3 — committed ENABLED camera resolution is likewise
-    # unsupported rendering state; disabled/unassigned is inert.
-    cam = ((c.get("camera") or {}).get("camera")) or {}
-    if cam.get("enabled"):
-        _fail(f"clip {c['clip_id']}: an enabled camera "
-              f"('{cam.get('id')}') is committed — camera rendering "
-              "is AVEP-3-I5 scope; disable the camera or unassign it "
-              "before export")
-    # AVEP-3-I4 — an enabled camera-follow bound to the resolved
-    # camera is committed-but-unrenderable state. A disabled follow
-    # (or a disabled camera — already refused above) is inert.
-    fol = ((c.get("camera") or {}).get("follow")) or {}
-    if fol.get("enabled"):
-        _fail(f"clip {c['clip_id']}: an enabled camera follow "
-              f"('{fol.get('id')}') is committed — follow rendering "
-              "is AVEP-3-I5 scope; disable the follow before export")
+        raw = (paths or {}).get(binding.get("path_id"))
+        ok = False
+        if raw is not None:
+            try:
+                S.parse_path_geometry(raw)
+                ok = True
+            except S.SpatialError:
+                ok = False
+        if not ok:
+            _fail(f"clip {c['clip_id']}: an enabled spatial motion "
+                  f"binding (path '{binding.get('path_id')}') has no "
+                  "valid pinned geometry in the document — "
+                  "regenerate the export")
+        spatial_span = (int(c["occ_end_frame"])
+                        - int(c["start_frame"]))
     anim = c.get("animation") or {}
     channels = parse_channels(anim, c["clip_id"])
     if not channels:
+        if spatial_span > 0 and spatial_span * 3 > ANIM_EVAL_FRAMES:
+            _fail(f"clip {c['clip_id']}: spatial motion requires "
+                  f"{spatial_span * 3} evaluated output frames — "
+                  f"exceeds the {ANIM_EVAL_FRAMES}-frame render "
+                  "bound; shorten the clip")
         return
     occ0 = int(c["start_frame"])
     occ1 = int(c["occ_end_frame"])
@@ -558,25 +670,29 @@ def check_clip_renderable(c: dict, tl_fps: Fraction) -> None:
     # exact per-frame evaluation — admitted only inside the declared
     # evaluated-frame bound. Fail closed beyond it (no silent fallback
     # to a lower-fidelity curve emission).
+    # AVEP-3-I5 — spatial-composed params emit per-frame leaves through
+    # the identical mechanism: the binding's pos_x/pos_y/rotation_deg
+    # tables count toward the SAME bound (protective intent preserved).
     ctx = {"origins": origins, "in_frame": in_f, "rate": rate,
            "cf0": int(c.get("anim_cf0") or 0), "span": occ1 - occ0}
-    eval_frames = 0
+    eval_frames = spatial_span * 3
     for param, ch in channels.items():
         if (ch.enabled and ch.keys
                 and ch.time_domain in ("clip_local", "source_content")
                 and any(k.interp == "bezier" for k in ch.keys)):
             eval_frames += _eval_entries(ch, ctx)
     if eval_frames > ANIM_EVAL_FRAMES:
-        _fail(f"clip {c['clip_id']}: advanced curves require "
-              f"{eval_frames} evaluated output frames — exceeds the "
-              f"{ANIM_EVAL_FRAMES}-frame render bound; shorten the clip "
-              "or the curve-bearing segments")
+        _fail(f"clip {c['clip_id']}: animated curves and spatial "
+              f"motion require {eval_frames} evaluated output frames "
+              f"— exceeds the {ANIM_EVAL_FRAMES}-frame render bound; "
+              "shorten the clip or the curve-bearing segments")
 
 
-def clip_chain(c: dict, canvas: dict, tl_fps: Fraction) -> str | None:
+def clip_chain(c: dict, canvas: dict, tl_fps: Fraction,
+               paths: dict | None = None) -> str | None:
     """The filter segment after ``fps=R`` for one composite clip —
     or None for the byte-identical legacy chain."""
-    spec = clip_anim_spec(c, canvas, tl_fps)
+    spec = clip_anim_spec(c, canvas, tl_fps, paths=paths)
     if spec is None:
         return None
     w, h = canvas["width"], canvas["height"]

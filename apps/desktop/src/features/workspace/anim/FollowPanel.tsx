@@ -4,10 +4,10 @@
  * CameraPanel. A follow is a project-scoped camerafollow/v1 row; every
  * mutation rides camerafollow.ops (or create/delete through the UCC
  * preview → approval → commit path) pinned by expected_follow_revision.
- * An enabled follow on an enabled camera is honest refusal state for
- * preview/export until AVEP-3-I5 qualifies follow rendering — the
- * live evaluation shown here is deterministic authoring evaluation,
- * never rendered output.
+ * An enabled follow on an enabled camera renders in the FFmpeg
+ * export; live preview draws without applying it — the live
+ * evaluation shown here is deterministic authoring evaluation, never
+ * rendered output.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -194,8 +194,8 @@ export function FollowPanel({ cam, detail, tlFrame,
       </h4>
       <p className="mt-0.5 text-[10px] text-faint">
         The camera pursues resolved clip targets in composition space.
-        An enabled follow on an enabled camera refuses preview/export
-        until AVEP-3-I5 qualifies follow rendering; evaluation here is
+        An enabled follow on an enabled camera renders in export;
+        preview draws without applying it. Evaluation here is
         deterministic authoring evaluation, not rendered output.
       </p>
 
@@ -231,8 +231,8 @@ export function FollowPanel({ cam, detail, tlFrame,
                 { op: "fol.enable", enabled: !follow.enabled }])}
               title={follow.enabled
                 ? "Disable — committed but inert"
-                : "Enable — with an enabled camera, preview/export " +
-                  "refuse (I5 scope)"}
+                : "Enable — with an enabled camera, export renders " +
+                  "it; preview draws without applying"}
               className="rounded border border-line px-2 py-0.5
                 text-muted hover:text-fg disabled:opacity-40"
               data-testid="follow-enable-toggle">

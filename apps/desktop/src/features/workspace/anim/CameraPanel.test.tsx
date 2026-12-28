@@ -2,7 +2,7 @@
 // 1) successive governed edits refetch the camera row so every
 //    commit pins the CURRENT authoritative revision (stale views
 //    refuse honestly — the same failure class as I2-QM-R3-F01);
-// 2) the badge/panel surface the enabled-camera refusal honestly;
+// 2) the badge/panel surface the enabled-camera preview gap honestly;
 // 3) viewport gestures translate to one governed camera.ops batch
 //    computed before the deferred commit.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,8 +111,8 @@ const selectCam = async () => {
   await screen.findByTestId("camera-viewport");
 };
 
-describe("CameraBadge — honest refusal surface", () => {
-  it("enabled committed camera announces the refusal", () => {
+describe("CameraBadge — honest preview-gap surface", () => {
+  it("enabled committed camera announces the preview gap + export render", () => {
     const c = { ...CLIP, camera: {
       version: 1, source: "shot" as const,
       camera: { id: "cam-1", name: "Hero", enabled: true,
@@ -121,12 +121,12 @@ describe("CameraBadge — honest refusal surface", () => {
                     camera_id: "cam-1" } } } as TimelineClip;
     render(createElement(CameraBadge, { clip: c }));
     const b = screen.getByTestId("camera-badge");
-    expect(b.textContent).toContain("camera·refused");
-    expect(b.getAttribute("title")).toContain("refuse");
+    expect(b.textContent).toContain("camera·preview-off");
+    expect(b.getAttribute("title")).toContain("export renders");
     cleanup();
   });
 
-  it("disabled committed camera shows inert, not refused", () => {
+  it("disabled committed camera shows inert, not preview-off", () => {
     const c = { ...CLIP, camera: {
       version: 1, source: "shot" as const,
       camera: { id: "cam-1", name: "Hero", enabled: false,
@@ -147,7 +147,7 @@ describe("CameraBadge — honest refusal surface", () => {
 });
 
 describe("CameraPanel — governed flow", () => {
-  it("shows the enabled-camera refusal note when the selected camera " +
+  it("shows the enabled-camera status note when the selected camera " +
     "is enabled", async () => {
     row.enabled = true;
     render(createElement(CameraPanel, {
@@ -155,7 +155,7 @@ describe("CameraPanel — governed flow", () => {
       busy: false, onChanged: vi.fn() }));
     await selectCam();
     expect(screen.getByTestId("camera-refusal-note").textContent)
-      .toContain("refuse");
+      .toContain("export renders");
     cleanup();
   });
 
