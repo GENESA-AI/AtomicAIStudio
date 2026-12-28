@@ -3,8 +3,8 @@
  * A SCHEMATIC comp-space canvas: it draws the composition bounds, the
  * camera's framed rect (the inverse-affine corners), rule-of-thirds
  * and center guides, and the look-at/pivot markers. It is never
- * labelled rendered output — a committed enabled camera still refuses
- * preview/export until AVEP-3-I5.
+ * labelled rendered output — live preview draws without applying a
+ * committed enabled camera; the FFmpeg export renders it.
  *
  * Gestures (governed — nothing mutates the camera row directly):
  *   drag          pan the look-at (cx, cy in comp units)

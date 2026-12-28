@@ -827,8 +827,8 @@ function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
       {/* AVEP-3-I3 — the 2D composition-space virtual camera:
           governed library + inspector + schematic interactive
           viewport + shot/fallback assignment. An enabled committed
-          camera refuses preview/export until I5 — surfaced, never
-          hidden. */}
+          camera renders in export; preview draws without applying
+          it — surfaced, never hidden. */}
       <CameraPanel clip={clip} detail={detail} clipLocal={clipLocal}
         busy={busy} onChanged={onChanged} />
 

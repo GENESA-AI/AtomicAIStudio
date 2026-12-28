@@ -137,7 +137,8 @@ describe("planFollow", () => {
     expect(p.ok).toBe(true);
     expect(p.ops).toContainEqual(
       { op: "fol.enable", enabled: true });
-    expect(p.explain.join(" ").toLowerCase()).toContain("refuse");
+    expect(p.explain.join(" ").toLowerCase())
+      .toContain("export renders");
   });
 
   it("lead/lag stage a fol.temporal op with both fields", () => {
