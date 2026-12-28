@@ -288,6 +288,12 @@ export class PreviewCoordinator {
    * rows are never auto-retried. Caller supplies the playhead;
    * invocations are throttled by the caller (attach / refresh /
    * mode change / transport transitions — not per-frame). */
+  /** Auto-issued prefetch requests pending a row observation — the
+   * governed commit admits concurrent identical requests (bounded by
+   * the queue caps), so the client must not plan a second identical
+   * request before the first's generating row lands. Keys prune on
+   * refreshSegments once a covering row exists to govern the plan. */
+  private issuedPrefetch = new Set<string>();
   maybePrefetch(playhead: number,
                 requestSegment: (start: number, end: number)
                   => Promise<unknown>): void {
@@ -300,8 +306,26 @@ export class PreviewCoordinator {
         maxSegmentFrames: lim.max_segment_frames,
       }, generatingFrames(this.segments, this.effProfile()));
     for (const r of reqs) {
+      const key = `${r.start_frame}-${r.end_frame}`;
+      if (this.issuedPrefetch.has(key)
+          || [...this.issuedPrefetch].some((k) => {
+            const [s, e] = k.split("-").map(Number);
+            return s < r.end_frame && e > r.start_frame;
+          })) continue;
+      this.issuedPrefetch.add(key);
       requestSegment(r.start_frame, r.end_frame)
         .catch(() => { /* governed refusal — visible in job state */ });
+    }
+  }
+
+  /** Prune issued-prefetch keys once a real row covers the request —
+   * from then on the row's own status governs the plan. */
+  private pruneIssued(rows: PreviewSegment[]): void {
+    for (const key of this.issuedPrefetch) {
+      const [s, e] = key.split("-").map(Number);
+      if (rows.some((r) => r.profile === this.effProfile()
+          && r.start_frame <= s && r.end_frame >= e))
+        this.issuedPrefetch.delete(key);
     }
   }
 
@@ -312,12 +336,14 @@ export class PreviewCoordinator {
     if (this.disposed || !this.ctx || !this.detail) return;
     if (rows) {
       this.segments = rows;
+      this.pruneIssued(rows);
     } else {
       try {
         const res = await apiFetch<{ segments?: PreviewSegment[] }>(
           `/api/projects/${this.projectId}/timelines/${this.detail.id}`
           + "/preview-segments");
         this.segments = res.segments ?? [];
+        this.pruneIssued(this.segments);
       } catch { /* keep last-known rows; diagnostics stay honest */ }
     }
     if (this.renderedMode) {

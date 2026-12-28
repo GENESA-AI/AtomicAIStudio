@@ -449,6 +449,33 @@ describe("P-5 — hybrid coverage decisions", () => {
     expect(st.frames.some((f) => f.clipKind === "segment")).toBe(false);
   });
 
+  it("bounded prefetch never issues the same governed request twice "
+    + "before its row lands (concurrent refresh-event dedupe)",
+    async () => {
+      fetchCoverage.mockResolvedValue(COV([IV({
+        requires_rendered: true, reasons: ["spatial"],
+        original: "ineligible", proxy: "n/a" })]));
+      const c = new PreviewCoordinator();
+      await c.attach(recCtx(), DETAIL(), "p");
+      const issued: [number, number][] = [];
+      const req = (s: number, e: number) =>
+        Promise.resolve(issued.push([s, e]));
+      c.maybePrefetch(10, req);          // attach event
+      c.maybePrefetch(10, req);          // racing refresh event — same plan
+      c.maybePrefetch(12, req);          // shifted playhead → overlapping req
+      expect(issued).toHaveLength(1);
+      // once a covering row is observed the issued key prunes; with
+      // coverage re-fetched as ready the plan is empty — no re-issue
+      await c.refreshSegments(
+        [SEG({ start_frame: 10, end_frame: 96, status: "generating" })]);
+      fetchCoverage.mockResolvedValue(COV([IV({
+        requires_rendered: true, reasons: ["spatial"],
+        original: "ineligible", proxy: "n/a", rendered: "ready" })]));
+      await c.refreshCoverage();
+      c.maybePrefetch(10, req);
+      expect(issued).toHaveLength(1);
+    });
+
   it("no coverage map → the legacy explicit-rendered path is untouched", async () => {
     const c = new PreviewCoordinator();
     await c.attach(recCtx(), DETAIL(), "p");
