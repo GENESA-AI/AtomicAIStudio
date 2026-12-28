@@ -251,8 +251,9 @@ def test_camera_chain_budget_refusal():
     closed — never a truncated or half-emitted table."""
     ctx = _edl_ctx([_edl_clip()])
     frames = [(mr._IDENTITY_INV, None)] + [
-        ((1.0 + i * 1e-9, 0.0, 0.0, 0.0, 1.0, 0.0), {})
-        for i in range(mr.CAMERA_STAGE_MAX_FRAMES + 64)]
+        ((1.0 + i * 1e-9, i * 1e-9, i * 1e-6,
+          i * 1e-9, 1.0 - i * 1e-9, i * 1e-6), {})
+        for i in range(1024)]
     ev = {"frames": frames, "work": len(frames), "active": True}
     plan = _cam_plan([], ctx, frames=len(frames), ev=ev)
     with pytest.raises(ValueError, match="render bound"):
@@ -411,9 +412,9 @@ def test_export_camera_staged_parity(client, dev_ffmpeg, tmp_path,
 
 def test_export_60s_30fps_multisegment(client, dev_ffmpeg, tmp_path):
     """Package G — a 60 s / 30 fps multi-segment program with an
-    active camera renders inside every declared bound (1800 frames <
-    CAMERA_STAGE_MAX_FRAMES → single camera table; the work bound
-    covers the aggregate evaluation)."""
+    active camera renders inside every declared bound (the work bound
+    covers the aggregate evaluation; the emitted camera table stays
+    under CAMERA_EXPR_BUDGET per bounded stage)."""
     pid = make_project(client)["id"]
     t = _tl(client, pid, fps_num=30, fps_den=1)
     for i in range(3):

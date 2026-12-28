@@ -477,6 +477,33 @@ def _spatial_table(binding: dict, path_doc: S.SpatialPathDoc,
     return _bst(leaves, cf_expr)
 
 
+def channel_is_neutral_constant(ch: A.Channel) -> bool:
+    """True when a committed channel resolves to its parameter's
+    neutral constant at EVERY frame — mirrors ``_param_value``'s
+    static/constant-fold branches exactly (IA-R04 provability):
+    non-animated channels must carry the default static; animated
+    (enabled, keyed, clip_local/source_content) channels must be
+    single-valued with no bezier segment (equal endpoints can arc)."""
+    default = A.PARAMS[ch.param].default
+    animated = (ch.enabled and bool(ch.keys)
+                and ch.time_domain in ("clip_local", "source_content"))
+    if not animated:
+        return _static(ch) == default
+    return (len({k.value for k in ch.keys}) == 1
+            and all(k.interp != "bezier" for k in ch.keys)
+            and ch.keys[0].value == default)
+
+
+def anim_state_neutral(anim: dict[str, Any] | None, clip_id: str
+                       ) -> bool:
+    """True when every committed channel is provably neutral — the
+    clip's transform is then the identity, so the legacy copy path
+    renders it byte-identically (the same neutrality rule
+    ``clip_anim_spec`` applies at emission)."""
+    return all(channel_is_neutral_constant(ch)
+               for ch in parse_channels(anim or {}, clip_id).values())
+
+
 def clip_anim_spec(c: dict, canvas: dict, tl_fps: Fraction,
                    paths: dict | None = None
                    ) -> dict[str, Any] | None:

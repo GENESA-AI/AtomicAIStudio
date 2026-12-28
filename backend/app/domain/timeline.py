@@ -2026,9 +2026,17 @@ def v1_layout_reason(session: Session, tl: Timeline) -> str | None:
             .filter(AnimChannel.clip_id.in_([c.id for c in lane_clips]))
             .first() is not None):
         # I6 — committed animation channels render through the v2
-        # composite path; v1 would silently drop them.
-        return ("a clip carries committed animation channels — "
-                "ade-edl/1 has no animation; use ade-edl/2")
+        # composite path; v1 would silently drop them. I5-QM — EXCEPT
+        # provably-neutral states: every channel a constant at its
+        # parameter default is the identity transform, which the copy
+        # path renders byte-identically (the neutrality rule
+        # anim_render.clip_anim_spec applies at emission).
+        from app.domain import anim_render, anim_store
+        if not all(anim_render.anim_state_neutral(
+                anim_store.clip_anim_state(session, c.id), c.id)
+                for c in lane_clips):
+            return ("a clip carries committed animation channels — "
+                    "ade-edl/1 has no animation; use ade-edl/2")
     run_end = Fraction(0)
     for c in track_clips(session, t.id):
         if Fraction(c.start_frames) < run_end:

@@ -90,10 +90,12 @@ CAMERA_EXPR_BUDGET = anim_render.EXPR_BUDGET
 
 #: Worst emitted table size per rendered camera frame — six inverse-
 #: affine coefficients, each a balanced if(lt()) leaf (~30 chars of
-#: const + node overhead), plus the bounds guard. Chosen so a stage at
-#: this cap stays inside CAMERA_EXPR_BUDGET with headroom for the geq
-#: wrapper text.
-_CAMERA_CHARS_PER_FRAME = 240
+#: const + node overhead), inlined once for the bounds guard and once
+#: per geq plane expression (~8 emissions), plus the geq wrapper.
+#: Measured worst ≈1078 chars/frame on a fully-varying follow program;
+#: 2048 keeps a stage at this cap inside CAMERA_EXPR_BUDGET with real
+#: headroom.
+_CAMERA_CHARS_PER_FRAME = 2048
 CAMERA_STAGE_MAX_FRAMES = CAMERA_EXPR_BUDGET // _CAMERA_CHARS_PER_FRAME
 
 #: Aggregate camera/follow evaluation units admitted per render plan —
