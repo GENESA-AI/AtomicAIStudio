@@ -173,12 +173,27 @@ export interface AssistantSession {
     /** the clip context the plan was pinned to (the follow target). */
     clipId: string;
   } | null;
+  /** AVEP-P4 — resolved preview-render request: the bounded
+   * preview.preview grammar's plan — a governed
+   * timeline.preview.render or timeline.preview.clear command pinned
+   * at interpret time (interval, quality, timeline). It previews +
+   * commits only on explicit approval — never on parsing. */
+  previewRequest: {
+    label: string;
+    command: "timeline.preview.render" | "timeline.preview.clear";
+    startFrame: number | null;
+    endFrame: number | null;
+    profile: string | null;
+    /** tl frame the plan was pinned to (interpret-time playhead). */
+    pinnedFrame: number;
+    timelineId: string;
+  } | null;
   note: string | null;
 }
 export const EMPTY_ASSISTANT_SESSION: AssistantSession = {
   recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
   graphRequest: null, presetRequest: null, spatialRequest: null,
-  cameraRequest: null, followRequest: null,
+  cameraRequest: null, followRequest: null, previewRequest: null,
   note: null,
 };
 
@@ -258,6 +273,14 @@ interface AppState {
    * the player reports missing/stale proxies honestly instead of
    * silently substituting. */
   previewProxyProfile: string | null;
+  /** P-4 — rendered-segment preview mode (explicit user selection —
+   * surfaces never auto-escalate): when on, a ready segment covering
+   * the playhead paints the engine's composite; uncovered frames keep
+   * the interactive composite with its honest approximate label. */
+  previewRenderedMode: boolean;
+  /** P-4 — quality profile rendered segments are requested/served at;
+   * null = the recommended default (p720). */
+  previewSegmentProfile: string | null;
   setReady: (v: boolean) => void;
   setWsConnected: (v: boolean) => void;
   setPage: (p: Page) => void;
@@ -292,6 +315,8 @@ interface AppState {
   selectEditClip: (id: string | null) => void;
   setEditFrame: (f: number) => void;
   setPreviewProxyProfile: (p: string | null) => void;
+  setPreviewRenderedMode: (v: boolean) => void;
+  setPreviewSegmentProfile: (p: string | null) => void;
   selectEditTrack: (id: string | null) => void;
   selectEditClips: (ids: string[]) => void;
   setPendingEdit: (p: PendingEditProposal | null) => void;
@@ -343,6 +368,8 @@ export const useApp = create<AppState>((set, get) => ({
   editBatchDraft: null,
   editGraphSel: null,
   previewProxyProfile: null,
+  previewRenderedMode: false,
+  previewSegmentProfile: null,
   assistantOpen: false,
   assistantSessions: {},
   setReady: (ready) => set({ ready }),
@@ -432,6 +459,8 @@ export const useApp = create<AppState>((set, get) => ({
       // project A is meaningless in B, so the selection resets rather
       // than landing every clip on 'missing'.
       previewProxyProfile: null,
+      previewRenderedMode: false,
+      previewSegmentProfile: null,
       entities: { character: [], world: [], location: [] },
       entityRevisions: {},
       backups: [],
@@ -591,6 +620,10 @@ export const useApp = create<AppState>((set, get) => ({
     set({ editFrame: Math.max(0, Math.floor(editFrame)) }),
   setPreviewProxyProfile: (previewProxyProfile) =>
     set({ previewProxyProfile }),
+  setPreviewRenderedMode: (previewRenderedMode) =>
+    set({ previewRenderedMode }),
+  setPreviewSegmentProfile: (previewSegmentProfile) =>
+    set({ previewSegmentProfile }),
   selectEditTrack: (editTrackId) => set({ editTrackId }),
   selectEditClips: (editClipIds) =>
     set((s) => {

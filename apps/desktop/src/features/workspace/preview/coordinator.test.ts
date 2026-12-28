@@ -258,4 +258,48 @@ describe("PreviewCoordinator", () => {
     expect(c.state).toBe("idle");
     expect(await c.requestFrame(0)).toBeNull();
   });
+
+  it("P-4 — repaintPresented reports the element's actual presented index; a held repaint claims nothing", async () => {
+    const { SegmentFrameSource } = await import("./frameSource");
+    const presented: number[] = [];
+    const c = new PreviewCoordinator(
+      { onPresented: (n) => presented.push(n) });
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setRenderedMode(true);
+    const seg = {
+      id: "seg1", timeline_id: "t", timeline_revision: 3,
+      edl_sha256: "e".repeat(64), start_frame: 0, end_frame: 48,
+      fps_num: 24, fps_den: 1, profile: "p720",
+      fingerprint: "f".repeat(64), status: "ready",
+      segment_sha256: "cd".repeat(32), byte_size: 1000,
+      width: 640, height: 360, fps: "24/1", duration_s: 2,
+      codec: "h264", frames: 48, job_id: null, error: null,
+      contract: {},
+      file_url: "/api/projects/p/timelines/t/preview-segments/seg1/file",
+      created_at: "2026-01-01", updated_at: "2026-01-01",
+    };
+    await c.refreshSegments([seg]);
+    expect(c.segmentFor(10)?.id).toBe("seg1");
+
+    const src = (c as unknown as {
+      segSources: { get(id: string): SegmentFrameSource };
+    }).segSources.get("seg1");
+    // the element presents tl frame 12 while frame 10 was requested —
+    // the reported identity is the presented truth, not the request
+    (src as unknown as { el: unknown }).el = {
+      videoWidth: 640, videoHeight: 360, currentTime: 12 / 24 };
+    expect(c.repaintPresented(10)).toBe(12);
+    expect(presented).toEqual([12]);
+    // decode gap: current() yields nothing → the held drawable paints
+    // but no fresh presentation is claimed
+    (src as unknown as { el: unknown }).el = null;
+    expect(c.repaintPresented(11)).toBeNull();
+    expect(presented).toEqual([12]);
+    // and the held paint stays held until the element decodes again —
+    // an updated element reports its own presented index
+    (src as unknown as { el: unknown }).el = {
+      videoWidth: 640, videoHeight: 360, currentTime: 11 / 24 };
+    expect(c.repaintPresented(11)).toBe(11);
+    expect(presented).toEqual([12, 11]);
+  });
 });

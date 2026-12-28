@@ -211,6 +211,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 orphaned = pxd.reconcile_orphans(s)
                 if orphaned:
                     log.info("marked %d orphaned proxy row(s)", orphaned)
+                # P-4 — same honest sweep for preview-segment rows.
+                from app.domain import preview as pvd
+                pv_orphaned = pvd.reconcile_orphans(s)
+                if pv_orphaned:
+                    log.info("marked %d orphaned preview segment row(s)",
+                             pv_orphaned)
                 s.commit()
             await job_engine.start()
             # S2 — staged-upload retention sweep, after job reconcile so

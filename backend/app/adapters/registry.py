@@ -34,6 +34,7 @@ from app.adapters.ops import (
     BackupImportAdapter,
     BackupRestoreAdapter,
 )
+from app.adapters.preview_render import PreviewRenderAdapter
 from app.adapters.timeline_export import TimelineExportAdapter
 
 
@@ -108,6 +109,8 @@ class AdapterRegistry:
                 BackupImportAdapter,
                 BackupRestoreAdapter,
                 TimelineExportAdapter,
+                # P-4 — preview-lane rendered-segment renderer.
+                PreviewRenderAdapter,
             ):
                 self.register(cls(session_factory, storage, settings))
         if session_factory is not None:

@@ -277,6 +277,65 @@ class MediaProxy(Base):
     )
 
 
+class PreviewSegment(Base):
+    """P-4 — lifecycle row for one rendered preview segment.
+
+    The segment is an H.264/MP4 render of a committed timeline's bounded
+    half-open global-frame interval, produced under a versioned contract
+    by the bundled FFmpeg job (`ops.preview.render`) through the
+    canonical `i5render/v1` engine. `fingerprint` is the deterministic
+    derivation key (project + timeline + pinned EDL sha + interval +
+    geometry + contract); uniqueness is per (project, timeline,
+    fingerprint). The produced bytes live in CAS like any blob —
+    `segment_sha256` points at `asset_files`, so identical outputs
+    dedupe.
+
+    Segments are regenerable derived data: like media_proxies rows
+    they never enter backup manifests or packages — a restored project
+    re-derives them on demand. They never appear in asset_versions, so
+    export plans and backups only ever reference original media. A
+    cached segment is derived media, not authoritative project content.
+    """
+
+    __tablename__ = "preview_segments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    timeline_id: Mapped[str] = mapped_column(
+        ForeignKey("timelines.id", ondelete="CASCADE"), index=True)
+    # The committed timeline state the segment pins (audit; content
+    # binding is edl_sha256 inside the fingerprint).
+    timeline_revision: Mapped[int] = mapped_column(Integer, default=0)
+    edl_sha256: Mapped[str] = mapped_column(String(64))
+    start_frame: Mapped[int] = mapped_column(Integer)
+    end_frame: Mapped[int] = mapped_column(Integer)
+    fps_num: Mapped[int] = mapped_column(Integer)
+    fps_den: Mapped[int] = mapped_column(Integer)
+    profile: Mapped[str] = mapped_column(String(10))      # p540|p720|p1080
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    contract_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    # generating | ready | failed | stale
+    status: Mapped[str] = mapped_column(String(20), default="generating",
+                                        index=True)
+    segment_sha256: Mapped[str] = mapped_column(String(64), default="",
+                                                index=True)
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    media_json: Mapped[dict] = mapped_column(JSON, default=dict)  # probe
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    __table_args__ = (
+        UniqueConstraint("project_id", "timeline_id", "fingerprint",
+                         name="uq_preview_segment"),
+    )
+
+
 class SharedAssetLink(Base):
     """Explicit, approved sharing of an asset into another project.
     mode='link' references the origin asset's blob; mode='copy' points at a

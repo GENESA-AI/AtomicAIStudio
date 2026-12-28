@@ -2953,6 +2953,108 @@ def proxy_file(
     return FileResponse(path, media_type="video/mp4")
 
 
+# ---------- P-4 — rendered preview segments (derived preview media) ---
+
+def _current_edl_sha(db: Session, project_id: str,
+                     timeline_id: str) -> str | None:
+    """P-4 — the canonical preview-doc sha (ade-edl/2, the doc the
+    segment pins); staleness compares against this, never the v1/v2
+    export-selection sha."""
+    from app.domain import preview as pvd
+    from app.domain import timeline as tld
+    try:
+        tl = tld.get_timeline(db, project_id, timeline_id)
+        return pvd.edl_sha(db, tl)
+    except Exception:
+        return None
+
+
+@api_router.get("/api/projects/{project_id}/timelines/{timeline_id}/preview-segments")
+def list_preview_segments(
+    request: Request, timeline_id: str,
+    project: Project = Depends(get_project), db: Session = Depends(get_db),
+):
+    """P-4 — preview-segment lifecycle rows for one timeline, with
+    honest status: 'ready' means the CAS blob exists AND the pinned EDL
+    sha still matches the committed timeline; 'stale' / 'missing' are
+    explicit states. Also returns the profile menu + cache usage."""
+    from app.db.models import PreviewSegment
+    from app.domain import preview as pvd
+    from app.domain import timeline as tld
+    try:
+        tld.get_timeline(db, project.id, timeline_id)
+    except KeyError:
+        raise HTTPException(404, "timeline not found in this project")
+    rows = db.execute(
+        select(PreviewSegment).where(
+            PreviewSegment.project_id == project.id,
+            PreviewSegment.timeline_id == timeline_id)
+        .order_by(PreviewSegment.start_frame)).scalars().all()
+    cur_sha = _current_edl_sha(db, project.id, timeline_id)
+    storage = request.app.state.storage
+    out = []
+    for row in rows:
+        stale = (cur_sha is not None and pvd.is_stale(row, cur_sha)) \
+            or row.status == "stale"
+        d = pvd.out_dict(row, stale=stale)
+        if row.status == "ready" and not stale \
+                and pvd.verify_blob(db, storage, row.segment_sha256) \
+                != "ok":
+            d["status"] = "missing"
+        d["file_url"] = (
+            f"/api/projects/{project.id}/timelines/{timeline_id}"
+            f"/preview-segments/{row.id}/file"
+            if row.status == "ready" and not stale
+            and d["status"] == "ready" else None)
+        out.append(d)
+    return {
+        "segments": out,
+        "profiles": pvd.profiles_doc(),
+        "default_profile": pvd.DEFAULT_PROFILE,
+        "quota_bytes": pvd.project_quota(db, project),
+        "used_bytes": pvd.aggregate_bytes(db, project.id),
+        "max_segment_frames": pvd.MAX_SEGMENT_FRAMES,
+        "edl_sha256": cur_sha,
+    }
+
+
+@api_router.get("/api/projects/{project_id}/timelines/{timeline_id}/preview-segments/{segment_id}/file")
+def preview_segment_file(
+    request: Request, timeline_id: str, segment_id: str,
+    project: Project = Depends(get_project), db: Session = Depends(get_db),
+):
+    """P-4 — serve one ready segment's CAS blob as video/mp4. Refuses
+    honestly: not-ready, stale (EDL drifted) and missing blobs are
+    409/404 — the transport must surface the state, never substitute."""
+    from app.db.models import AssetFile, PreviewSegment
+    from app.domain import preview as pvd
+    row = db.get(PreviewSegment, segment_id)
+    if row is None or row.project_id != project.id \
+            or row.timeline_id != timeline_id:
+        raise HTTPException(
+            404, "preview segment not found in this project")
+    if row.status != "ready":
+        raise HTTPException(409, f"preview segment is {row.status}, "
+                                 "not ready")
+    cur_sha = _current_edl_sha(db, project.id, timeline_id)
+    if cur_sha is None or pvd.is_stale(row, cur_sha):
+        raise HTTPException(
+            409, "preview segment is stale — the timeline changed "
+                 "since it was rendered; re-render")
+    v = pvd.verify_blob(db, request.app.state.storage, row.segment_sha256)
+    if v == "missing":
+        raise HTTPException(404, "segment blob missing from CAS")
+    if v == "corrupt":
+        raise HTTPException(
+            409, "segment blob failed content-integrity verification — "
+                 "re-render the segment")
+    af = db.get(AssetFile, row.segment_sha256)
+    path = request.app.state.storage.file_path(db, af)
+    row.last_used_at = utcnow()
+    db.commit()
+    return FileResponse(path, media_type="video/mp4")
+
+
 @api_router.post("/api/projects/{project_id}/assets/upload-source")
 async def upload_source_image(
     request: Request,

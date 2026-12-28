@@ -1,0 +1,3 @@
+Error: js: {"exceptionId":1,"text":"Uncaught","lineNumber":0,"columnNumber":30,"scriptId":"155","exception":{"type":"object","subtype":"error","className":"TypeError","description":"TypeError: Cannot read properties of null (reading 'seek')\n    at <anonymous>:1:31","objectId":"-4688422729492361396.3.2"}}
+    at evalJs (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:64:37)
+    at async main (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:531:3)

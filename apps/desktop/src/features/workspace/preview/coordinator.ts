@@ -9,7 +9,9 @@
  */
 import type { Asset, TimelineDetail } from "../../../api/types";
 import { apiFetch } from "../../../api/client";
-import type { AssetPage, MediaProxy } from "../../../api/types";
+import type {
+  AssetPage, MediaProxy, PreviewSegment,
+} from "../../../api/types";
 import {
   admitTimeline, MAX_CANVAS_PX, MAX_VIDEO_SOURCES,
   type TimelineAdmission,
@@ -19,10 +21,12 @@ import {
   type CanvasSize, type Ctx2d, type DrawOp,
 } from "./compositor";
 import {
-  ImageFrameSource, SourcePool, VideoFrameSource, rvfcSupported,
-  type FrameResult, type FrameSource,
+  ImageFrameSource, SegmentFrameSource, SourcePool,
+  VideoFrameSource, rvfcSupported,
+  type Drawable, type FrameResult, type FrameSource,
 } from "./frameSource";
-import { programEnd } from "./frameMap";
+import { fitDims, programEnd } from "./frameMap";
+import { coveringSegment } from "./previewSegments";
 
 export type PreviewState =
   | "idle" | "loading" | "ready" | "playing" | "paused"
@@ -32,6 +36,8 @@ export type FidelityLabel =
   | "schematic"
   | "interactive — approximate"
   | "interactive — approximate (unverified frame mapping)"
+  | "rendered segment — engine-qualified"
+  | "rendered segment — engine-qualified (unverified frame mapping)"
   | "rendered proxy — unavailable in this build"
   | "final export — independent authority";
 
@@ -58,6 +64,24 @@ export class PreviewCoordinator {
   private proxies: MediaProxy[] = [];
   /** null = Original; otherwise the selected proxy profile id. */
   private sourceProfile: string | null = null;
+  /** P-4 — rendered-segment lifecycle rows for the bound timeline.
+   * Rendered mode is explicit: when on, a ready segment covering the
+   * requested frame decodes through SegmentFrameSource and replaces
+   * the interactive composite wholesale (the segment already holds
+   * the engine's composite — spatial, camera, fades, canonical
+   * order). Uncovered frames keep the interactive path with its
+   * honest 'approximate' label. */
+  private segments: PreviewSegment[] = [];
+  private renderedMode = false;
+  /** Selected segment quality profile; null = any ready profile. */
+  private segmentProfile: string | null = null;
+  /** Bounded pool keyed on segment row id (at most 4 live segment
+   * elements — larger than a playhead's adjacent-coverage working
+   * set; eviction disposes element + object URL). */
+  private segSources = new SourcePool<SegmentFrameSource>(
+    4, (id) => this.makeSegSource(id));
+  /** Presented drawable of the segment currently painting, if any. */
+  private segDrawable: Drawable | null = null;
   /** Canonical source geometry per clip (original probe dims) — the
    * transform contract NEVER uses decoded proxy dims (Package C: the
    * proxy representation must not change anchor/fit/framing). */
@@ -94,6 +118,10 @@ export class PreviewCoordinator {
   get currentDetail(): TimelineDetail | null { return this.detail; }
   /** P-3 — last-fetched proxy rows (player status surfaces). */
   get proxyRows(): MediaProxy[] { return this.proxies; }
+  /** P-4 — last-fetched segment rows (player status surfaces). */
+  get segmentRows(): PreviewSegment[] { return this.segments; }
+  get isRenderedMode(): boolean { return this.renderedMode; }
+  get activeSegmentProfile(): string | null { return this.segmentProfile; }
   /** Asset id → {name, kind} from the attach-time fetch (the proxies
    * panel labels rows with real names; nothing invented). */
   get assetMeta(): Record<string, { name: string; kind: string }> {
@@ -123,6 +151,68 @@ export class PreviewCoordinator {
     const px = this.proxyFor(c.source_asset_id);
     return new VideoFrameSource(this.projectId, c.source_asset_id,
       c.src_fps_num, c.src_fps_den, px?.id ?? null);
+  }
+
+  private makeSegSource(rowId: string): SegmentFrameSource {
+    const row = this.segments.find((r) => r.id === rowId);
+    if (!row) throw new Error(`segment row ${rowId} is no longer listed`);
+    return new SegmentFrameSource(
+      this.projectId, row.timeline_id, row.id,
+      row.start_frame, row.fps_num, row.fps_den);
+  }
+
+  /** The ready segment serving absolute tl frame `n` under the
+   * selected profile — null when uncovered (the interactive path
+   * stays the fallback with its honest 'approximate' label). */
+  segmentFor(n: number): PreviewSegment | null {
+    if (!this.renderedMode) return null;
+    return coveringSegment(this.segments, n, this.segmentProfile);
+  }
+
+  /** P-4 — toggle rendered-segment mode. Disposes pooled segment
+   * elements and invalidates in-flight work; the caller re-requests
+   * the current frame. */
+  setRenderedMode(on: boolean): void {
+    if (this.renderedMode === on) return;
+    this.renderedMode = on;
+    this.gen++;
+    this.segSources.disposeAll();
+    this.segDrawable = null;
+    this.refreshDiagnostics();
+  }
+
+  /** P-4 — select the serving quality profile (null = any ready). */
+  setSegmentProfile(profile: string | null): void {
+    if (this.segmentProfile === profile) return;
+    this.segmentProfile = profile;
+    if (!this.renderedMode) return;
+    this.gen++;
+    this.segSources.disposeAll();
+    this.segDrawable = null;
+    this.refreshDiagnostics();
+  }
+
+  /** P-4 — re-pull segment rows after lifecycle changes (job
+   * completion, clear). Ready-set changes recycle pooled sources so
+   * nothing decodes a revoked blob. */
+  async refreshSegments(rows?: PreviewSegment[]): Promise<void> {
+    if (this.disposed || !this.ctx || !this.detail) return;
+    if (rows) {
+      this.segments = rows;
+    } else {
+      try {
+        const res = await apiFetch<{ segments?: PreviewSegment[] }>(
+          `/api/projects/${this.projectId}/timelines/${this.detail.id}`
+          + "/preview-segments");
+        this.segments = res.segments ?? [];
+      } catch { /* keep last-known rows; diagnostics stay honest */ }
+    }
+    if (this.renderedMode) {
+      this.gen++;
+      this.segSources.disposeAll();
+      this.segDrawable = null;
+    }
+    this.refreshDiagnostics();
   }
 
   /** The servable proxy row for one asset under the current
@@ -234,15 +324,20 @@ export class PreviewCoordinator {
       // One asset-metadata fetch per attach — probe fields drive
       // admission; nothing is invented. Proxy rows ride alongside:
       // they only matter when the user selects a proxy profile.
-      const [page, px] = await Promise.all([
+      const [page, px, sg] = await Promise.all([
         apiFetch<AssetPage>(
           `/api/projects/${projectId}/assets?limit=500`),
         apiFetch<{ proxies?: MediaProxy[] }>(
           `/api/projects/${projectId}/proxies`)
           .catch(() => ({ proxies: [] as MediaProxy[] })),
+        apiFetch<{ segments?: PreviewSegment[] }>(
+          `/api/projects/${projectId}/timelines/${detail.id}`
+          + "/preview-segments")
+          .catch(() => ({ segments: [] as PreviewSegment[] })),
       ]);
       if (!this.isAttachCurrent(g)) return;
       this.proxies = px.proxies ?? [];
+      this.segments = sg.segments ?? [];
       const assets: Record<string, Asset> = {};
       this.assetsMeta = {};
       for (const a of page.items) {
@@ -316,6 +411,49 @@ export class PreviewCoordinator {
     }
     this.gen++;
     const g = this.gen;
+    // P-4 — rendered mode: a ready segment covering n paints the
+    // engine's composite directly (verified presented-frame identity);
+    // per-clip ops never run on covered frames.
+    const seg = this.segmentFor(n);
+    if (seg) {
+      let res: FrameResult;
+      try {
+        res = await this.segSources.get(seg.id).frameAt(
+          n, g, this.isCurrent);
+      } catch (e) {
+        res = { ok: false, verified: false,
+          reason: (e as Error).message };
+      }
+      if (!this.isCurrent(g)) return null;
+      if (!res.ok) {
+        this.diagnostics.push(
+          `segment ${seg.id.slice(-6)} frame ${n}: ${res.reason}`);
+        this.setState("failed");
+        this.hooks.onDiagnostics?.(this.diagnostics);
+        return null;
+      }
+      if (res.verified === false) {
+        this.setFidelity(
+          "rendered segment — engine-qualified (unverified frame mapping)");
+      } else {
+        this.setFidelity("rendered segment — engine-qualified");
+      }
+      this.segDrawable = res.drawable ?? null;
+      this.ops = [];
+      this.drawSegment(res.drawable ?? null);
+      this.hooks.onPresented?.(n);
+      return n;
+    }
+    this.segDrawable = null;
+    // Uncovered frame in rendered mode — restore the honest
+    // interactive label (the rendered claim must not linger on
+    // approximated frames).
+    if (this.renderedMode) {
+      this.setFidelity(ad.hasVisual
+        ? (this.verifiedMode ? "interactive — approximate"
+          : "interactive — approximate (unverified frame mapping)")
+        : "schematic");
+    }
     const ops = this.applySelection(compositePlan(detail, ad, n));
     // Decode each op's frame (sequential keeps source count bounded;
     // superseded work drops at each await).
@@ -378,6 +516,36 @@ export class PreviewCoordinator {
     if (detail.revision !== this.boundRevision) {
       this.markStale(); return null;
     }
+    // P-4 — covered frame: repaint the segment element's presented
+    // frame (no seeking during playback).
+    const seg = this.segmentFor(n);
+    if (seg) {
+      const src = this.segSources.peek(seg.id);
+      const fresh = src instanceof SegmentFrameSource ? src.current() : null;
+      const d = fresh ?? this.segDrawable;
+      this.ops = [];
+      /* Hold the last painted composite across a decode gap: a
+       * covering element still fetching metadata — or a stale
+       * drawable whose element was recycled — must not flash black
+       * over live playback. */
+      const dead = d?.draw instanceof HTMLVideoElement
+        && d.draw.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+      if (!d || dead) return null;
+      this.segDrawable = d;
+      this.drawSegment(d);
+      /* A held paint across a decode gap is not a fresh presentation
+       * of n — report the element's actual presented index, never the
+       * requested one, and claim nothing when the paint was held. */
+      if (!fresh) return null;
+      const el = (src as SegmentFrameSource).element();
+      const presented = el
+        ? seg.start_frame
+          + Math.floor(el.currentTime * seg.fps_num / seg.fps_den)
+        : n;
+      this.hooks.onPresented?.(presented);
+      return presented;
+    }
+    this.segDrawable = null;
     const ops = this.applySelection(compositePlan(detail, ad, n));
     const clipById = new Map(detail.clips.map((c) => [c.id, c]));
     const finalOps = ops.map((op) => {
@@ -394,6 +562,44 @@ export class PreviewCoordinator {
       (op) => this.drawables.get(op.clipId) ?? null, this.canvas);
     this.hooks.onPresented?.(n);
     return r.pending.length ? null : n;
+  }
+
+  /** P-4 — paint a whole-canvas segment drawable: black base, then
+   * the frame aspect-fitted (the segment's dims are the profile-
+   * bounded preview geometry of the same canvas aspect — fit is
+   * scale-only, never a re-layout). */
+  private drawSegment(d: Drawable | null): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    ctx.save();
+    ctx.globalAlpha = 1; ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, this.canvas.w, this.canvas.h);
+    if (d?.draw) {
+      try {
+        const [fw, fh] = fitDims(d.w, d.h, this.canvas.w, this.canvas.h);
+        ctx.drawImage(d.draw, 0, 0, d.w, d.h,
+          (this.canvas.w - fw) / 2, (this.canvas.h - fh) / 2, fw, fh);
+      } catch {
+        /* element invalidated mid-repaint (pool recycle, blob revoke)
+         * — drop it so the next tick re-reads current() rather than
+         * wedging the repaint loop on a dead drawable. */
+        this.segDrawable = null;
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Segment element for transport playback/drift correction. */
+  segmentEl(n: number): HTMLVideoElement | null {
+    const seg = this.segmentFor(n);
+    if (!seg) return null;
+    const src = this.segSources.peek(seg.id);
+    return src instanceof SegmentFrameSource ? src.element() : null;
+  }
+
+  /** The segment row currently serving playback, if any. */
+  segmentRowFor(n: number): PreviewSegment | null {
+    return this.segmentFor(n);
   }
 
   /** Source handle for transport playback/drift correction. */
@@ -422,6 +628,10 @@ export class PreviewCoordinator {
     this.drawables.clear();
     this.srcDims.clear();
     this.proxies = [];
+    this.segments = [];
+    this.segSources.disposeAll();
+    this.segDrawable = null;
+    this.renderedMode = false;
     this.ctx = null; this.detail = null; this.ops = [];
     this.setState("idle");
   }

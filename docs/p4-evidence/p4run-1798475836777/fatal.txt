@@ -1,0 +1,3 @@
+Error: segment 10+ p720 never reached ready
+    at waitSeg (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:118:9)
+    at async main (C:\Projects\atomic-ai-studio\AtomicAIStudio-p4\scripts\cdp-p4-acceptance.cjs:782:17)

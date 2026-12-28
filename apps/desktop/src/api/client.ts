@@ -206,6 +206,35 @@ export async function fetchProxyObjectUrl(
     mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
 }
 
+/** P-4 — preview-segment lifecycle rows for one timeline, with the
+ * profile menu + cache usage + the canonical preview-doc sha. */
+export async function listPreviewSegments(
+  projectId: string, timelineId: string,
+): Promise<import("./types").PreviewSegmentListResponse> {
+  return apiFetch(
+    `/api/projects/${projectId}/timelines/${timelineId}/preview-segments`);
+}
+
+/** P-4 — authenticated fetch of one ready segment's blob; same
+ * token-in-header convention as asset/proxy bytes. The route refuses
+ * non-ready/stale segments, so a fetched URL is always servable and
+ * bound to the pinned timeline state. */
+export async function fetchSegmentObjectUrl(
+  projectId: string, timelineId: string, segmentId: string,
+): Promise<string> {
+  const { baseUrl, token } = await getBackendInfo();
+  const res = await fetch(
+    `${baseUrl}/api/projects/${projectId}/timelines/${timelineId}`
+    + `/preview-segments/${segmentId}/file`,
+    { headers: { "X-Atomic-Token": token } },
+  );
+  if (!res.ok) throw new Error(`${res.status}`);
+  const buf = await res.arrayBuffer();
+  const mime = sniffMediaType(buf);
+  return URL.createObjectURL(
+    mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
+}
+
 /** Same authenticated fetch, returning raw bytes — for consumers that
  * decode rather than display (N2-F audio preview). Avoids the
  * blob-URL → fetch round-trip, which WebView2's custom scheme cannot

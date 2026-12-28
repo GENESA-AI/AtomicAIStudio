@@ -177,6 +177,8 @@ CommandType = Literal[
     "camerafollow.create", "camerafollow.update",
     "camerafollow.duplicate", "camerafollow.delete",
     "camerafollow.ops",
+    # P-4 — rendered-segment interactive preview.
+    "timeline.preview.render", "timeline.preview.clear",
 ]
 
 

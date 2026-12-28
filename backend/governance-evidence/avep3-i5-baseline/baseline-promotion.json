@@ -1,0 +1,128 @@
+{
+  "artifact": "avep3-i5-baseline-promotion",
+  "contract": "i5render/v1",
+  "occurrence": "AVEP-3-I5-QM",
+  "owner_authorization": "AVEP-3-I5-QM directive (Option B) — focused rendering qualification, one conditional draft reversion, one conditional ready transition, one exact-head merge of PR294, actual merged-main qualification, one backend I5 promotion, one frontend I5 promotion and one definitive I5/Wave-3 closeout authorized only after actual merged-main qualification",
+  "actual_authority": {
+    "repository": "mrgwart1977/AtomicAIStudio",
+    "merged_main_commit": "71e029543bcfa2a34790a832fa8df6497a098a48",
+    "merge_parents": ["84bfda5c5fe2ba947b4e4f75c773694f712d558c", "5f109e374a3ba5124069ccc372eaab874703313a"],
+    "merge_tree": "033b8d9cff949fd6ddc0387616c8417bf97af5f2",
+    "merge_timestamp_ct": 1798459773,
+    "mergedAt": "2026-12-28T12:09:33Z",
+    "tested_merge_identity": "d1c9a1417060dab1c52ce99c67edc52b0f367d8d",
+    "tree_equivalence": "merged tree == tested-merge tree == candidate head tree (033b8d9c)"
+  },
+  "candidate_lineage": {
+    "pr": 294,
+    "branch": "impl/avep-3-i5-render",
+    "worktree": "AtomicAIStudio-avep3i5",
+    "commits": ["5c62fc8", "45e7d27", "99663c4", "1070b51", "934aacd", "5f109e3"],
+    "final_candidate": "5f109e374a3ba5124069ccc372eaab874703313a",
+    "candidate_ci": {"run": 52284127936, "attempt": 1, "event": "pull_request", "result": "all executed jobs success; package path-skipped (honest, not installer-qualified)"},
+    "preserved_failed_candidate_evidence": "run 52269008669/1 on merge f5a2e73 (head 1070b51) — deterministic boundary-speck measurement failure in test_spatial_linear_cubic_tangent_offsets on both interpreters' shard 1; corrected in 5f109e3 (connected-component blob measure); failed evidence preserved, never reclassified"
+  },
+  "merged_main_ci": {
+    "run": 52291901712,
+    "attempt": 1,
+    "event": "push",
+    "created": "2026-12-28T12:09:36Z",
+    "jobs_13_all_executed_success": [
+      "changes", "frontend", "tauri-check",
+      "backend (3.12) shard 0", "backend (3.12) shard 1", "backend (3.12) shard 2", "backend (3.12)",
+      "backend (3.14) shard 0", "backend (3.14) shard 1", "backend (3.14) shard 2", "backend (3.14)",
+      "package", "governance-accept"
+    ],
+    "package_executed": true,
+    "zero_unhandled_frontend_errors": true
+  },
+  "canonical_identities": {
+    "backend_canonical_count_per_interpreter": 5905,
+    "canonical_set_sha256": "2fa06528c2072cc31596d054bdb0766d3f6dce913d690a047765d8825d8c0104",
+    "canonical_order_sha256": "8db851987fc30ba230ff30b5e212b63d1be54152830258dd009faa7084606505",
+    "plan_sha256": "826791af723aa635cfede1af4533578f9f779d0f8e942270657aad5f8bcd49a0",
+    "frontend": {"tests": 1272, "files": 82},
+    "membership_delta_vs_i4": {"additions": 33, "removals": 0, "added_files": ["tests/test_avep3_i5_render.py (22 nodes)", "tests/test_avep3_i5_qm_render.py (11 nodes)"]},
+    "migration_head": "0037_i4",
+    "backup_format_version": 13
+  },
+  "actual_execution_results": {
+    "interpreters": ["3.12", "3.14"],
+    "shard_passed": [1968, 1933, 1994],
+    "shard_skipped": [3, 4, 3],
+    "passed_total_per_interpreter": 5895,
+    "skipped_total_per_interpreter": 10,
+    "failed": 0,
+    "xfailed": 0,
+    "note": "counts from merged-main canonical evidence (call-phase plus fixture-time skips); identical on both interpreters",
+    "skip_identities": {
+      "approved_environment_conditional_3": [
+        "tests/test_c15_cli_detect.py::test_symlinked_ancestor_rejected",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_port_collision_fails",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_stdout_is_drained"
+      ],
+      "additional_inherited_conditionals_7_reconciled": [
+        "tests/test_c15_cli_detect.py::test_symlink_rejected (skipif win32 — posix symlink covered on CI linux)",
+        "tests/test_c2b2a_validation_permit.py::TestApprovalFilesystem::test_group_writable_approval_refused (skipif non-posix — POSIX mode-bit only)",
+        "tests/test_c2b2a_validation_permit.py::TestArm::test_arm_only_deepseek_no_generic_switch (runtime pytest.skip — xai model not grantable in catalog)",
+        "tests/test_m3.py::test_release_resolution_real_github (ATOMIC_TEST_NETWORK opt-in)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_no_model_startup_and_readiness (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_forced_exit_detected_and_reaped (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_graceful_stop (requires_sd_server)"
+      ],
+      "all_unprotected_non_protected_members": true,
+      "none_introduced_or_altered_by_i5": true,
+      "identical_to_i4_merged_main_skip_set": true
+    }
+  },
+  "protected_obligations": {
+    "manifest_membership_digest": "5aeb48be8d6078d023d5f4c0020e1519b846997869a50342b44254a83a19198a (2190 nodes / 23 files — byte-preserved, governance dir diff empty across the merge)",
+    "disposition_policy_digest": "d3b7d962e2e57be3fcbb534754a7463342e19a6de54fa8b05ceb6e91b357509b (byte-preserved)",
+    "union_verification": "enforce mode, no-structural-failures, 0 violations on both interpreters; all protected members passed or held approved conditional dispositions",
+    "governance_accept_merged_main": "success"
+  },
+  "installer_provenance": {
+    "artifact_name": "atomic-dream-engine-nsis",
+    "artifact_id": 18051082517,
+    "archive_filename": "atomic-dream-engine-nsis.zip",
+    "archive_bytes": 77183273,
+    "archive_sha256": "bddef5e052703d65451eee74b78d72d7f56b9fb9d2b67082c26de8645c53d0d1",
+    "installer_executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+    "installer_bytes": 77178805,
+    "installer_sha256": "ad9430bf6e1e6de732ddcba46dced37b94857ecdc4eccd32d281193008a3f3a3",
+    "source": "merged-main run 52291901712 package job, NSIS bundle",
+    "ci_association": "run 52291901712 commit 71e029543bcfa2a34790a832fa8df6497a098a48",
+    "installer_execution": "not authorized — not performed"
+  },
+  "promotion": {
+    "backend": "AVEP-3-I5 effective: 5,905 canonical nodes per interpreter (3.12 + 3.14), migration head 0037_i4, backup format v13",
+    "frontend": "AVEP-3-I5 effective: 1,272 tests / 82 files",
+    "promoted_from": "I4 effective (5,872/interpreter, 1,271/82, migration 0037_i4, backup v13)",
+    "promotion_record_location": "retained evidence only — docs/i4-evidence/apprun-i5-qm/i5-promotion-record.json (repository publication deferred to a separately authorized successor development PR; no additional PR created)"
+  },
+  "corrections_exercised": {
+    "neutral_channel_v1_routing": "provably-neutral committed channels keep the byte-identical v1 copy path (anim_render.channel_is_neutral_constant / anim_state_neutral; timeline.v1_layout_reason neutral-state exception) — demonstrated defect: unnecessary lossy re-encode whose quality varies by encoder (F02)",
+    "camera_chars_per_frame": "_CAMERA_CHARS_PER_FRAME 240→2048 (CAMERA_STAGE_MAX_FRAMES now 256) — demonstrated defect: declared bound under-counted real emission (~1078 chars/frame worst) and could fail mid-render",
+    "stale_ui_copy": "post-I5 'refuses preview/export' claims corrected to honest semantics across 10 frontend files",
+    "qm_blob_measure": "connected-component blob measurement (>=16px components) — demonstrated CI-only failure: encoder chroma-bleed at the plate red|green boundary reached the >=4-per-column speck threshold on CI but not locally; product pixels verified correct from embedded frame dump"
+  },
+  "findings": {
+    "i5_f01": "OPEN — historical local environmental execution failures preserved as evidence",
+    "i5_f02": "OPEN — consequence reconciled: neutral-channel v1 routing correction eliminates encoder-variance sensitivity at the product level; permanent regressions test_neutral_channels_keep_v1_document + test_nonneutral_channels_still_v2 green on candidate and merged-main CI",
+    "i5_f03": "OPEN — consequence reconciled: actual decoded 60s/30fps/1800-frame multi-segment cinematic qualified (test_qm_60s_staged_cinematic, both interpreters)",
+    "i5_f04": "OPEN — consequence reconciled: decoded spatial/camera/follow qualification tests executed on candidate and merged-main CI",
+    "i5_f05": "OPEN — consequence reconciled: all merged-main skip identities enumerated individually; all unprotected; identical to I4 set; none I5-introduced",
+    "i5_f06": "OPEN — consequence reconciled: individual gate bindings reported in QM consolidated report",
+    "i5_f07": "OPEN — prospective reconciliation: exact prospective QM ledger reported; historical totals honestly marked approximate",
+    "i5_f08": "OPEN — consequence reconciled: single conditional draft reversion + single ready transition exercised within allocation; merged-main-qualified classification only",
+    "i5_f09": "OPEN — consequence reconciled: contextual assistant copy corrected to honest post-I5 semantics (bounded correction, tests green)",
+    "historical": "all I1/I2/I3/I4 findings, limitations and dispositions preserved unchanged; no formal closure"
+  },
+  "limitations": "I5-L01..L18 dispositioned in the QM consolidated report; L02/L18 retired (merged-main package job executed, installer provenance exercised); bounded residuals disclosed",
+  "chronology": {
+    "directive_retained": "docs/i4-evidence/apprun-i5-qm/i5-qm-directive.md sha256 6d51941b1e1f1b117b4e2940ae362c1ea27bd81ab20007b117e97490a3a4bdbb (44,446 B); original-36-gates-annex.md sha256 c6d208a8c6fcebe2ecce02cc1a4d2a1493a1e5633020bff04c27b78ca7d5696a (6,817 B)",
+    "draft_reversion": "one conditional draft reversion exercised; one conditional ready transition exercised",
+    "merge": "exact-head merge via --match-head-commit 5f109e374a3ba5124069ccc372eaab874703313a",
+    "record_written": "2026-12-28, post merged-main qualification"
+  }
+}

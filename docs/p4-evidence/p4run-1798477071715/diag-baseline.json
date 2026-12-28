@@ -1,0 +1,37 @@
+{
+  "state": "ready",
+  "fidelity": "interactive — approximate",
+  "canvasWH": [
+    1280,
+    720
+  ],
+  "ops": [
+    {
+      "k": "clip",
+      "f": 0,
+      "r": null
+    },
+    {
+      "k": "refused",
+      "f": 0,
+      "r": null
+    }
+  ],
+  "videos": [
+    {
+      "tid": "p1-src-062516",
+      "w": 1280,
+      "rs": 4,
+      "t": 0,
+      "err": null
+    },
+    {
+      "tid": "p1-src-062516",
+      "w": 1280,
+      "rs": 4,
+      "t": 0.021,
+      "err": null
+    }
+  ],
+  "diags": ""
+}
