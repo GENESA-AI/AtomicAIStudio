@@ -1,0 +1,163 @@
+{
+  "artifact": "p4-baseline-promotion",
+  "contract": "previewsegment/v1",
+  "occurrence": "P4-QM",
+  "owner_authorization": "P4-QM directive (Option B) -- focused final qualification, controlled integration, definitive closeout: missing qualification, exact-head merge of PR295, actual merged-main qualification, one backend P-4 promotion, one frontend P-4 promotion and one definitive P-4 closeout authorized only after actual merged-main qualification",
+  "actual_authority": {
+    "repository": "mrgwart1977/AtomicAIStudio",
+    "merged_main_commit": "90e5775e83848b88b3a076ace68f0e0f33a9fa6e",
+    "merge_parents": [
+      "71e029543bcfa2a34790a832fa8df6497a098a48",
+      "1935b8724f5b17973da35a8bc345358387dd7f5e"
+    ],
+    "merge_tree": "7218f0e3455ba99eca0cd6c6ab7f7ae0172405c4",
+    "merge_timestamp_ct": 1798490475,
+    "mergedAt": "2026-12-28T20:41:15Z",
+    "tested_merge_identity": "18695484759c9687a2573fd487f5983f66d9aa3c",
+    "tree_equivalence": "merged tree == tested-merge tree == candidate head tree (7218f0e3)"
+  },
+  "candidate_lineage": {
+    "pr": 295,
+    "branch": "impl/p4-rendered-segment-preview",
+    "worktree": "AtomicAIStudio-p4",
+    "final_candidate": "1935b8724f5b17973da35a8bc345358387dd7f5e",
+    "candidate_ci": {
+      "run": 52373883211,
+      "attempt": 1,
+      "event": "pull_request",
+      "result": "all executed jobs success; package path-skipped (honest, not installer-qualified)"
+    },
+    "preserved_failed_candidate_evidence": "no failed candidate CI on final head; historical P-4 WebView2 findings P4-F01..F09 (render ~90-120 vs 32 renders, 9 invocations/12 boots vs 8) preserved, never reclassified"
+  },
+  "merged_main_ci": {
+    "run": 52381363759,
+    "attempt": 1,
+    "event": "push",
+    "created": "2026-12-28T20:41:18Z",
+    "jobs_13_all_executed_success": [
+      "changes",
+      "frontend",
+      "tauri-check",
+      "backend (3.12) shard 0",
+      "backend (3.12) shard 1",
+      "backend (3.12) shard 2",
+      "backend (3.12)",
+      "backend (3.14) shard 0",
+      "backend (3.14) shard 1",
+      "backend (3.14) shard 2",
+      "backend (3.14)",
+      "package",
+      "governance-accept"
+    ],
+    "package_executed": true,
+    "zero_unhandled_frontend_errors": true
+  },
+  "canonical_identities": {
+    "backend_canonical_count_per_interpreter": 5941,
+    "canonical_set_sha256": "ebf985b7262a961f5743a1e593d7902e1ec70e9bf3bd4a8635f45cd735bacaaa",
+    "canonical_order_sha256": "706316be74681d1e65c346acb67787157ab8cf3a1ee3938f4f577d4dedaa4aeb",
+    "plan_sha256": "7a728e7540407b2d15527cf63f467ff14c6cc9aacb78b466eee3759ef872c6a1",
+    "shard_partition": [
+      1983,
+      1951,
+      2007
+    ],
+    "frontend": {
+      "tests": 1299,
+      "files": 84
+    },
+    "membership_delta_vs_i5": {
+      "additions": 36,
+      "removals": 0,
+      "added_files": [
+        "tests/test_p4_preview_segments.py (36 nodes -- 31 P-4 feature tests + 5 qualification-correction regressions)"
+      ]
+    },
+    "frontend_delta_vs_i5": "+27 (17 previewAssist + 9 previewSegments + 1 coordinator honesty test)",
+    "migration_head": "0038_p4",
+    "migration_predecessor": "0037_i4",
+    "backup_format_version": 13
+  },
+  "actual_execution_results": {
+    "interpreters": [
+      "3.12",
+      "3.14"
+    ],
+    "shard_passed": [
+      1980,
+      1947,
+      2004
+    ],
+    "shard_skipped": [
+      3,
+      4,
+      3
+    ],
+    "passed_total_per_interpreter": 5931,
+    "skipped_total_per_interpreter": 10,
+    "failed": 0,
+    "xfailed": 0,
+    "note": "counts from merged-main canonical evidence run 52381363759 (node-level: call-phase plus fixture-time skips); identical on both interpreters; headers assert commit 90e5775e / tree 7218f0e3",
+    "skip_identities": {
+      "approved_environment_conditional_3": [
+        "tests/test_c15_cli_detect.py::test_symlinked_ancestor_rejected",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_port_collision_fails",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_stdout_is_drained"
+      ],
+      "additional_inherited_conditionals_7_reconciled": [
+        "tests/test_c15_cli_detect.py::test_symlink_rejected (skipif win32)",
+        "tests/test_c2b2a_validation_permit.py::TestApprovalFilesystem::test_group_writable_approval_refused (skipif non-posix)",
+        "tests/test_c2b2a_validation_permit.py::TestArm::test_arm_only_deepseek_no_generic_switch (runtime pytest.skip)",
+        "tests/test_m3.py::test_release_resolution_real_github (ATOMIC_TEST_NETWORK opt-in)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_no_model_startup_and_readiness (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_forced_exit_detected_and_reaped (requires_sd_server)",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_graceful_stop (requires_sd_server)"
+      ],
+      "all_unprotected_non_protected_members": true,
+      "none_introduced_or_altered_by_p4": true,
+      "identical_to_i5_merged_main_skip_set": true
+    }
+  },
+  "protected_obligations": {
+    "manifest_membership_digest": "5aeb48be8d6078d023d5f4c0020e1519b846997869a50342b44254a83a19198a (2190 nodes / 23 files -- byte-preserved, governance dir diff empty across the merge)",
+    "disposition_policy_digest": "d3b7d962e2e57be3fcbb534754a7463342e19a6de54fa8b05ceb6e91b357509b (byte-preserved)",
+    "union_verification": "enforce mode, no-structural-failures, session exit 0 on both interpreters (partition-verify-backend-312-union.json + partition-verify-backend-314-union.json); all protected members passed or held approved conditional dispositions",
+    "governance_accept_merged_main": "success (ci-accept/v2 disposition PASS, run 52381363759 attempt 1)"
+  },
+  "installer_provenance": {
+    "artifact_name": "atomic-dream-engine-nsis",
+    "artifact_id": 18090436667,
+    "archive_filename": "atomic-dream-engine-nsis.zip",
+    "archive_bytes": 77222656,
+    "archive_sha256": "fd4d2e3afb298507ac4cc727ff57ac455952d565d5d3c60f2a3a4a287d0bc249",
+    "installer_executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+    "installer_bytes": 77218178,
+    "installer_sha256": "e109bf0cb1ac366c5c5ee8b02d03b013fee45553ff4e66fd82231a74059aeed0",
+    "source": "merged-main run 52381363759 package job, NSIS bundle",
+    "ci_association": "run 52381363759 commit 90e5775e83848b88b3a076ace68f0e0f33a9fa6e",
+    "installer_execution": "not authorized -- not performed"
+  },
+  "promotion": {
+    "backend": "P-4 effective: 5,941 canonical nodes per interpreter (3.12 + 3.14), migration head 0038_p4 (predecessor 0037_i4), backup format v13",
+    "frontend": "P-4 effective: 1,299 tests / 84 files",
+    "promoted_from": "I5 effective (5,905/interpreter, 1,272/82, migration 0037_i4, backup v13)",
+    "promotion_record_location": "retained evidence only -- docs/i4-evidence/apprun-p4-qm/p4-promotion-record.json (repository publication deferred to a separately authorized successor development PR; no additional PR created)"
+  },
+  "corrections_exercised": {
+    "refcount_hole": "_delete_project_files referenced-set omitted PreviewSegment.segment_sha256 -- a blob shared with another project's segment row could be unlinked from under it; closed by counting segment shas (commands.py)",
+    "serve_time_integrity": "verify_blob upgraded from existence-only to hash-and-compare (preview.py); corrupt blob reports 'missing' (no file_url); file route refuses 409 distinctly from missing-404 (routers.py)",
+    "presented_identity_honesty": "repaintPresented reported the requested frame index even when painting a held drawable; corrected to report the element-derived presented frame (floor(currentTime*fps) vs seg.start_frame) and return null for a held paint (coordinator.ts)",
+    "request_size_bound": "MAX_REQUEST_BYTES (8 MiB) was declared but never enforced on the assembled job request; enforced at _job_request -> CommandError(422) -> HTTP 422 (commands.py)"
+  },
+  "findings": {
+    "p4_f01_f09": "OPEN -- historical WebView2 render-count and invocation/boot-count findings preserved; no retrospective compliance claimed; consequence partially reconciled: trimmed harness re-qualified 29/29 checks on final head 1935b87 within residual budget",
+    "historical": "all I1/I2/I3/I4/I5 findings, limitations and dispositions preserved unchanged; no formal closure"
+  },
+  "limitations": "honest uncovered/stale states surface as uncovered/stale/409 rather than instantaneous preview; installer execution not authorized; WV2 re-qualification used a trimmed harness (2 renders/2 boots) within residual allocation -- full harness census documented in consolidated report",
+  "chronology": {
+    "directive_retained": "docs/i4-evidence/apprun-p4-qm/p4-qm-directive.md sha256 e6f950b0a7776ff1dfb2545d2a344c21fabf3936164f8ba4d854ba0b09dc0c58 (49,518 B / 1,271 lines); original P-4 directive docs/i4-evidence/apprun-p4/p4-directive.md sha256 802a3adf50324371e035fc3203291a2d6666e4358c24769d673402520a93fa25 (43,313 B / 1,124 lines) preserved",
+    "transitions": "one conditional ready transition exercised (no draft reversion needed); one conditional exact-head merge exercised",
+    "merge": "exact-head merge via --match-head-commit 1935b8724f5b17973da35a8bc345358387dd7f5e -> merge commit 90e5775e83848b88b3a076ace68f0e0f33a9fa6e",
+    "record_written": "2026-12-28, post merged-main qualification"
+  }
+}

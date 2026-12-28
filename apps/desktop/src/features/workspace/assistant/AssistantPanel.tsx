@@ -52,6 +52,7 @@ import {
   parsePreviewIntent, planPreview, PREVIEW_TRIGGER,
   PREVIEW_MAX_SEGMENT_FRAMES,
 } from "./previewAssist";
+import { explainInterval } from "../preview/hybridSelect";
 import { commitCommand, previewCommand } from "../../../api/commands";
 import { visualProgramEnd } from "../preview/frameMap";
 import { listCameras, listCameraFollows } from "../../../api/client";
@@ -582,7 +583,9 @@ export function AssistantPanel() {
    * later timeline switch discloses staleness rather than retargeting. */
   const previewRequestPayload = () => {
     const r = session.previewRequest;
-    if (!r || !detail || detail.id !== r.timelineId) return null;
+    if (!r || !r.command || !detail || detail.id !== r.timelineId) {
+      return null;
+    }
     const payload: Record<string, unknown> = {
       timeline_id: r.timelineId };
     if (r.command === "timeline.preview.render") {
@@ -591,6 +594,43 @@ export function AssistantPanel() {
       if (r.profile) payload.profile = r.profile;
     }
     return { command: r.command, payload };
+  };
+
+  /* P-5 — presentation-only application: a unified-mode plan applies
+   * to the shared preview store (never a timeline mutation), plus the
+   * unified quality when the intent named one. Approval is still
+   * explicit — Apply is the governed surface. */
+  const applyPreviewMode = () => {
+    const r = session.previewRequest;
+    if (!r) return;
+    const st = useApp.getState();
+    if (r.mode) st.setPreviewMode(r.mode);
+    if (r.profile) st.setPreviewSegmentProfile(
+      r.profile === "p720" ? null : r.profile);
+    patchSession({ previewRequest: null,
+      note: `preview selection applied — mode ${r.mode ?? "unchanged"}`
+        + (r.profile ? `, quality ${r.profile}` : "")
+        + " (presentation only; the timeline is untouched)" });
+  };
+
+  /* P-5 — the honest coverage explanation at the pinned playhead:
+   * reads the LIVE canonical map through the preview hook — the same
+   * map the transport decides from. */
+  const coverageExplain = (): string[] => {
+    const r = session.previewRequest;
+    if (!r) return [];
+    const w = window as unknown as {
+      __p1Preview?: { coverage?: () =>
+        import("../../../api/types").PreviewCoverageDoc | null;
+        mode?: () => import("../../../api/types").HybridMode } };
+    const doc = w.__p1Preview?.coverage?.() ?? null;
+    if (!doc) {
+      return ["the coverage map is not loaded — the Preview panel "
+        + "fetches it when a player mounts"];
+    }
+    return [explainInterval(
+      w.__p1Preview?.mode?.() ?? "auto",
+      doc.intervals, r.pinnedFrame)];
   };
 
   const previewPreviewStep = () => {
@@ -744,7 +784,8 @@ export function AssistantPanel() {
       setParsed({ recipe: null, overrides: {},
         understood: pi.understood,
         issues: [...pi.issues, ...pPlan.issues] });
-      if (pPlan.ok && pPlan.command) {
+      if (pPlan.ok && (pPlan.command || pPlan.mode != null
+                       || pPlan.coverage)) {
         const discarded = discardAssistantStaged();
         setPreviewStepProposal(null);
         patchSession({
@@ -755,6 +796,7 @@ export function AssistantPanel() {
             label: pPlan.label, command: pPlan.command,
             startFrame: pPlan.startFrame, endFrame: pPlan.endFrame,
             profile: pPlan.profile,
+            mode: pPlan.mode, coverage: pPlan.coverage,
             pinnedFrame: pinFrame, timelineId: detail.id },
           note: discarded ?? (pPlan.explain.join(" ") || null),
           ...(discarded ? { stagedOpsJson: null } : {}) });
@@ -1659,6 +1701,53 @@ export function AssistantPanel() {
                 timeline changed; it is never retargeted silently.
                 Reselect it to continue, or cancel.
               </p>
+            ) : session.previewRequest.coverage ? (
+              <>
+                {/* P-5 — coverage explanation: read the live canonical
+                 * map; the answer names the decided source and why.
+                 * Informational — no governed command, no approval. */}
+                <div className="mt-1.5 rounded border border-line bg-black/20 p-1.5"
+                  data-testid="assistant-preview-coverage">
+                  {coverageExplain().map((line, i) => (
+                    <p key={i} className="text-muted">{line}</p>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex gap-1">
+                  <button disabled={busy}
+                    onClick={cancelPreviewPlan}
+                    className="rounded border border-line px-2.5 py-1
+                      text-faint hover:text-red-300 disabled:opacity-40"
+                    data-testid="assistant-preview-cancel">
+                    Dismiss
+                  </button>
+                </div>
+              </>
+            ) : !session.previewRequest.command ? (
+              <>
+                {/* P-5 — presentation-only plan: the Apply applies the
+                 * mode (+ named quality) to the shared preview store;
+                 * nothing is previewed/committed because nothing
+                 * mutates timeline state. */}
+                <div className="mt-1.5 flex gap-1">
+                  <button disabled={busy}
+                    onClick={applyPreviewMode}
+                    className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                    data-testid="assistant-preview-apply">
+                    Apply — set preview selection
+                  </button>
+                  <button disabled={busy}
+                    onClick={cancelPreviewPlan}
+                    className="rounded border border-line px-2.5 py-1
+                      text-faint hover:text-red-300 disabled:opacity-40"
+                    data-testid="assistant-preview-cancel">
+                    Cancel
+                  </button>
+                </div>
+                <p className="mt-1 text-[9px] text-faint">
+                  changes the preview source preference only — the
+                  timeline, proxies and segments are untouched
+                </p>
+              </>
             ) : (
               <>
                 {previewStepProposal && (

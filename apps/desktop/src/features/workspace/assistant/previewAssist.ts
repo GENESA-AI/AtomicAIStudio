@@ -17,21 +17,34 @@
  *   interval  "from frame A to frame B" | "frames A–B" |
  *             "next N frames|seconds" | "around the playhead" |
  *             "whole timeline"
+ *   mode      "preview mode automatic|original|proxy|rendered" |
+ *             "switch/set preview to …" | "use/prefer proxies" |
+ *             "automatic preview" (P-5 — the unified hybrid mode;
+ *             applied as a presentation preference, never a
+ *             timeline mutation)
+ *   explain   "preview coverage" | "why is the preview
+ *             red/unavailable" | "what source is the preview
+ *             using" (P-5 — an honest explanation of the decided
+ *             source at the playhead; no command)
  */
 
 export const PREVIEW_TRIGGER =
-  /\b(?:render(?:ed)?|clear|drop|regenerate|re-?render)s?\s+(?:the\s+)?(?:rendered\s+)?preview|preview\s+(?:segment|cache|render)|rendered\s+preview/i;
+  /\b(?:render(?:ed)?|clear|drop|regenerate|re-?render)s?\s+(?:the\s+)?(?:rendered\s+)?preview|preview\s+(?:segment|cache|render|mode|coverage|quality)|rendered\s+preview|(?:use|prefer)\s+proxies|automatic\s+preview|proxy\s+preview|(?:switch|set|change)\s+(?:the\s+)?preview\s+(?:to\s+)?(?:auto|automatic|original|proxy|proxies|rendered|cinematic)|why\s+is\s+(?:the\s+)?preview|what\s+source/i;
 
 /** Mirror of the backend previewsegment/v1 MAX_SEGMENT_FRAMES bound —
  * the grammar plans inside admission so a valid plan can never 422 on
  * length. */
 export const PREVIEW_MAX_SEGMENT_FRAMES = 512;
 
+export type HybridMode = "auto" | "original" | "proxy" | "rendered";
+
 export interface PreviewIntent {
-  action: "render" | "clear" | null;
+  action: "render" | "clear" | "coverage" | null;
   startFrame: number | null;
   endFrame: number | null;
   profile: "p540" | "p720" | "p1080" | null;
+  /** P-5 — the unified hybrid mode when the prompt selects one. */
+  mode: HybridMode | null;
   /** 'playhead' | 'range' | 'whole' — how the interval resolved. */
   intervalKind: "playhead" | "range" | "whole" | null;
   understood: string[];
@@ -53,6 +66,9 @@ const KNOWN = new Set([
   "high", "frame", "frames", "second", "seconds", "sec", "secs",
   "playhead", "timeline", "whole", "entire", "next", "part",
   "interval", "range", "cover", "covers", "default",
+  "auto", "automatic", "original", "originals", "proxy", "proxies",
+  "cinematic", "mode", "switch", "change", "prefer", "coverage",
+  "source", "unavailable", "red", "why", "what", "using",
 ]);
 
 export function parsePreviewIntent(
@@ -64,7 +80,7 @@ export function parsePreviewIntent(
   const consumed: Array<[number, number]> = [];
   const out: PreviewIntent = {
     action: null, startFrame: null, endFrame: null, profile: null,
-    intervalKind: null, understood, issues,
+    mode: null, intervalKind: null, understood, issues,
   };
 
   const eat = (m: RegExpMatchArray | null): boolean => {
@@ -78,11 +94,69 @@ export function parsePreviewIntent(
     (m && !consumed.some(([a, b]) =>
       m.index! < b && m.index! + m[0].length > a) ? m : null);
 
-  /* action — one per prompt; render and clear together = ambiguous. */
-  const clearM = text.match(
-    /\b(?:clear|drop|delete|remove)s?\b[^.]*?\bpreview|preview\s+(?:cache|segments?)\b/i);
-  const renderM = text.match(
-    /\b(?:re-?)?render(?:ed|ing)?s?\b|\bregenerates?\b|\bpre-?renders?\b/i);
+  /* P-5 — unified hybrid mode selection FIRST (more specific than
+   * the action verbs): 'preview mode X', 'switch/set/change preview
+   * to X', 'use/prefer proxies', 'automatic/cinematic preview'. The
+   * mode is a presentation preference — the panel applies it to the
+   * store directly (no governed command: nothing mutates). */
+  const modeWords: Array<[RegExp, HybridMode, string]> = [
+    [/\bauto(?:matic)?\b/, "auto", "Automatic — recommended"],
+    [/\boriginals?\b/, "original", "Original"],
+    [/\bproxies\b|\bproxy\b/, "proxy", "Proxy preferred"],
+    [/\brendered\b|\bcinematic\b/, "rendered", "Rendered"],
+  ];
+  const modeCtx = text.match(
+    /\bpreview\s+mode\s+(?:to\s+)?(\w+)|(?:switch|set|change)\s+(?:the\s+)?preview\s+(?:to\s+)?(\w+)|(?:use|prefer)s?\s+(proxies)|(?:auto(?:matic)?|proxy|rendered|cinematic)\s+preview\b/i);
+  if (modeCtx) {
+    const word = (modeCtx[1] ?? modeCtx[2] ?? modeCtx[3]
+      ?? modeCtx[0]).toLowerCase();
+    let picked: HybridMode | null = null;
+    let label = "";
+    for (const [re, id, l] of modeWords) {
+      if (re.test(word)) { picked = id; label = l; break; }
+    }
+    if (!picked) {
+      issues.push(`'${word}' is not a preview mode — say `
+        + "automatic, original, proxy or rendered");
+    } else {
+      out.mode = picked;
+      understood.push(`preview mode: ${label}`);
+    }
+    eat(modeCtx);
+  }
+  /* Contradiction: a mode selection AND another mode word elsewhere
+   * in the prompt. */
+  if (out.mode) {
+    const maskedNow = text.split("").map((c, i) =>
+      consumed.some(([a, b]) => i >= a && i < b) ? " " : c).join("");
+    for (const [re, , l] of modeWords) {
+      const m2 = maskedNow.match(re);
+      if (m2) {
+        issues.push(`conflicting mode words ('${m2[0]}' — ${l}) — `
+          + "say one of automatic, original, proxy or rendered");
+        break;
+      }
+    }
+  }
+
+  /* P-5 — coverage explanation: 'preview coverage', 'why is the
+   * preview red/unavailable', 'what source is the preview using' —
+   * an honest answer, never a command. */
+  const covM = free(text.match(
+    /\bpreview\s+coverage\b|\bwhy\s+is\s+(?:the\s+)?preview\b|what\s+source\b/i));
+  if (covM) {
+    out.action = "coverage";
+    understood.push("action: explain preview coverage/source");
+    eat(covM);
+  }
+
+  /* action — one per prompt; render and clear together = ambiguous.
+   * `free` keeps a 'rendered' inside an eaten mode span from
+   * double-firing as the render action. */
+  const clearM = free(text.match(
+    /\b(?:clear|drop|delete|remove)s?\b[^.]*?\bpreview|preview\s+(?:cache|segments?)\b/i));
+  const renderM = free(text.match(
+    /\b(?:re-?)?render(?:ed|ing)?s?\b|\bregenerates?\b|\bpre-?renders?\b/i));
   if (clearM && renderM) {
     issues.push("mentions both rendering and clearing — say one "
       + "preview action at a time");
@@ -195,7 +269,7 @@ export function parsePreviewIntent(
       + "playhead', 'whole timeline')");
   }
 
-  if (!out.action && !issues.length) {
+  if (!out.action && !out.mode && !issues.length) {
     issues.push("no supported preview action found — try 'render "
       + "preview', 'render preview high quality', 'render the next "
       + "2 seconds', or 'clear preview cache'");
@@ -209,6 +283,14 @@ export interface PreviewPlan {
   startFrame: number | null;
   endFrame: number | null;
   profile: string | null;
+  /** P-5 — the unified hybrid mode to apply via the store when the
+   * prompt selected one (a presentation preference — applied
+   * immediately on approval, not a governed command). */
+  mode: HybridMode | null;
+  /** P-5 — 'coverage' asks for an honest explanation of the decided
+   * source at the playhead — the panel computes it from the live
+   * coverage map; no command, nothing to approve. */
+  coverage: boolean;
   label: string;
   explain: string[];
   issues: string[];
@@ -227,17 +309,38 @@ export function planPreview(
 ): PreviewPlan {
   const issues = [...intent.issues];
   const explain: string[] = [];
-  if (!intent.action) {
-    return { ok: false, command: null, startFrame: null,
-      endFrame: null, profile: null, label: "", explain, issues };
+  const base = { startFrame: null, endFrame: null, profile: null,
+    mode: intent.mode, coverage: false };
+  if (!intent.action && !intent.mode) {
+    return { ...base, ok: false, command: null,
+      label: "", explain, issues };
+  }
+  if (intent.action === "coverage") {
+    return { ...base, ok: issues.length === 0, command: null,
+      coverage: true,
+      label: "Explain which preview source serves the playhead "
+        + "and why",
+      explain: ["reads the canonical coverage map — names the "
+        + "decided source (original/proxy/rendered/unavailable) "
+        + "and the reason; nothing changes"], issues };
+  }
+  if (intent.mode) {
+    explain.push(`preview mode → ${intent.mode} (applied to the `
+      + "shared preview selection — not a timeline change)");
   }
   if (intent.action === "clear") {
-    return { ok: true, command: "timeline.preview.clear",
-      startFrame: null, endFrame: null, profile: null,
+    return { ...base, ok: true, command: "timeline.preview.clear",
       label: "Clear rendered preview segments for this timeline",
-      explain: ["removes every segment row + unreferenced blobs — "
+      explain: [...explain,
+        "removes every segment row + unreferenced blobs — "
         + "derived media only; originals and the timeline are "
         + "untouched"], issues };
+  }
+  if (!intent.action) {
+    /* Mode-only prompt — presentation preference, no command. */
+    return { ...base, ok: issues.length === 0, command: null,
+      label: `Set preview mode to ${intent.mode}`, explain,
+      issues };
   }
   const bound = ctx.maxSegmentFrames;
   let start = intent.startFrame ?? ctx.playheadFrame;
@@ -260,8 +363,8 @@ export function planPreview(
   if (!(end > start)) {
     issues.push("no renderable interval remains after bounding — "
       + "the playhead sits at the program end");
-    return { ok: false, command: null, startFrame: null,
-      endFrame: null, profile: null, label: "", explain, issues };
+    return { ...base, ok: false, command: null,
+      label: "", explain, issues };
   }
   const profile = intent.profile ?? "p720";
   if (!intent.profile) {
@@ -269,7 +372,8 @@ export function planPreview(
       + "recommended default) applies");
   }
   return {
-    ok: issues.length === 0, command: "timeline.preview.render",
+    ...base, ok: issues.length === 0,
+    command: "timeline.preview.render",
     startFrame: start, endFrame: end, profile,
     label: `Render preview frames ${start}–${end} at ${profile}`,
     explain, issues,

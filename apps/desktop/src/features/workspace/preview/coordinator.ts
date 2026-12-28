@@ -10,7 +10,8 @@
 import type { Asset, TimelineDetail } from "../../../api/types";
 import { apiFetch } from "../../../api/client";
 import type {
-  AssetPage, MediaProxy, PreviewSegment,
+  AssetPage, CoverageInterval, HybridMode, MediaProxy,
+  PreviewCoverageDoc, PreviewSegment,
 } from "../../../api/types";
 import {
   admitTimeline, MAX_CANVAS_PX, MAX_VIDEO_SOURCES,
@@ -27,6 +28,12 @@ import {
 } from "./frameSource";
 import { fitDims, programEnd } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
+import {
+  SourceLatch, type SourceDecision,
+} from "./hybridSelect";
+import {
+  fetchCoverage, generatingFrames, planPrefetch,
+} from "./hybridCoverage";
 
 export type PreviewState =
   | "idle" | "loading" | "ready" | "playing" | "paused"
@@ -39,6 +46,7 @@ export type FidelityLabel =
   | "rendered segment — engine-qualified"
   | "rendered segment — engine-qualified (unverified frame mapping)"
   | "rendered proxy — unavailable in this build"
+  | "unavailable — requires rendered preview"
   | "final export — independent authority";
 
 export interface CoordinatorHooks {
@@ -75,6 +83,17 @@ export class PreviewCoordinator {
   private renderedMode = false;
   /** Selected segment quality profile; null = any ready profile. */
   private segmentProfile: string | null = null;
+  /** P-5 — the canonical `atomic-hybrid-preview/v1` coverage map at
+   * the active quality, and the unified selection mode. When
+   * `coverage` is null (fetch failed / not yet loaded) the legacy
+   * P-4 path (explicit rendered toggle + per-clip proxy select)
+   * applies unchanged — never a guessed classification. */
+  private coverage: PreviewCoverageDoc | null = null;
+  private hybridMode: HybridMode = "auto";
+  /** The documented stabilization latch (hybridSelect) — holds a
+   * decided source across a coverage interval during continuous
+   * playback while it stays serviceable; upgrades only upward. */
+  private latch = new SourceLatch();
   /** Bounded pool keyed on segment row id (at most 4 live segment
    * elements — larger than a playhead's adjacent-coverage working
    * set; eviction disposes element + object URL). */
@@ -146,8 +165,10 @@ export class PreviewCoordinator {
     if (this.admission?.byClip[clipId]?.mode === "image") {
       return new ImageFrameSource(this.projectId, c.source_asset_id);
     }
-    // P-3 — an explicit proxy selection binds the clip's ready proxy
-    // blob; frame indices/windows are identical by contract.
+    // P-3/P-5 — the active proxy selection binds the clip's ready
+    // proxy blob (explicit select, or the unified decode profile
+    // under a proxy-capable hybrid mode); frame indices/windows are
+    // identical by contract.
     const px = this.proxyFor(c.source_asset_id);
     return new VideoFrameSource(this.projectId, c.source_asset_id,
       c.src_fps_num, c.src_fps_den, px?.id ?? null);
@@ -161,35 +182,127 @@ export class PreviewCoordinator {
       row.start_frame, row.fps_num, row.fps_den);
   }
 
-  /** The ready segment serving absolute tl frame `n` under the
-   * selected profile — null when uncovered (the interactive path
-   * stays the fallback with its honest 'approximate' label). */
-  segmentFor(n: number): PreviewSegment | null {
-    if (!this.renderedMode) return null;
-    return coveringSegment(this.segments, n, this.segmentProfile);
+  /** P-5 — the effective hybrid quality profile id (null selection
+   * means the canonical default "p720"). */
+  private effProfile(): string {
+    return this.segmentProfile ?? "p720";
   }
 
-  /** P-4 — toggle rendered-segment mode. Disposes pooled segment
-   * elements and invalidates in-flight work; the caller re-requests
-   * the current frame. */
-  setRenderedMode(on: boolean): void {
-    if (this.renderedMode === on) return;
-    this.renderedMode = on;
+  /** P-5 — the source decision for global frame `n` under the
+   * unified mode. With a loaded coverage map this is the latched
+   * deterministic rule; without it, the legacy P-4 semantics apply
+   * (explicit rendered toggle → covering segment, else composite). */
+  private decisionFor(n: number): SourceDecision {
+    if (this.coverage) {
+      return this.latch.resolve(
+        this.coverage.intervals, n, this.hybridMode);
+    }
+    if (this.renderedMode) {
+      const seg = coveringSegment(this.segments, n, this.segmentProfile);
+      if (seg) {
+        return { source: "rendered", reason: "rendered mode" };
+      }
+    }
+    return { source: "original", reason: "interactive composite" };
+  }
+
+  /** P-5 — the unified selection mode. Mode changes re-decide every
+   * pending frame: pooled segment elements and cached composites
+   * are invalidated and the latch resets so the new preference is
+   * evaluated fresh. */
+  setMode(mode: HybridMode): void {
+    if (this.hybridMode === mode) return;
+    this.hybridMode = mode;
+    this.renderedMode = mode === "rendered";
+    this.latch.reset();
     this.gen++;
     this.segSources.disposeAll();
     this.segDrawable = null;
     this.refreshDiagnostics();
   }
 
-  /** P-4 — select the serving quality profile (null = any ready). */
+  get mode(): HybridMode { return this.hybridMode; }
+  /** P-5 — the active coverage map (player status/strip surfaces). */
+  get coverageDoc(): PreviewCoverageDoc | null { return this.coverage; }
+  /** The decided source for a frame — status surfaces only (the
+   * transport consults the same path it plays through). */
+  sourceFor(n: number): SourceDecision { return this.decisionFor(n); }
+  /** P-5 — the canonical intervals at the active quality. */
+  get coverageIntervals(): CoverageInterval[] {
+    return this.coverage?.intervals ?? [];
+  }
+
+  /** The ready segment serving absolute tl frame `n` under the
+   * decided source — null unless the selection resolved to
+   * `rendered` (legacy path: rendered mode + covering segment). */
+  segmentFor(n: number): PreviewSegment | null {
+    if (this.decisionFor(n).source !== "rendered") return null;
+    return coveringSegment(this.segments, n,
+      this.coverage ? this.effProfile() : this.segmentProfile);
+  }
+
+  /** P-4/P-5 — toggle rendered-segment mode (legacy surface maps to
+   * the unified mode). Disposes pooled segment elements and
+   * invalidates in-flight work; the caller re-requests the current
+   * frame. */
+  setRenderedMode(on: boolean): void {
+    this.setMode(on ? "rendered"
+      : (this.sourceProfile ? "proxy" : "original"));
+  }
+
+  /** P-4/P-5 — select the serving quality profile (null = any
+   * ready). Under a loaded coverage map the profile change is
+   * followed by `refreshCoverage()` — classification is per-profile
+   * and the caller re-fetches before re-requesting. */
   setSegmentProfile(profile: string | null): void {
     if (this.segmentProfile === profile) return;
     this.segmentProfile = profile;
-    if (!this.renderedMode) return;
+    this.latch.reset();
+    if (!this.renderedMode && !this.coverage) return;
     this.gen++;
     this.segSources.disposeAll();
     this.segDrawable = null;
     this.refreshDiagnostics();
+  }
+
+  /** P-5 — re-pull the canonical coverage map at the active quality
+   * (revision change, profile change, post-refresh). A fresh map
+   * feeds the latch on the next decide — deliberately NOT reset:
+   * an already-held serviceable source survives refresh (bounded
+   * mid-interval churn), only strictly-better verified coverage may
+   * upgrade it. */
+  async refreshCoverage(): Promise<PreviewCoverageDoc | null> {
+    if (this.disposed || !this.ctx || !this.detail) return null;
+    this.coverage = await fetchCoverage(
+      this.projectId, this.detail.id, this.effProfile());
+    this.refreshDiagnostics();
+    return this.coverage;
+  }
+
+  /** P-5 — bounded playhead-aware prefetch (Package D). Runs the
+   * canonical plan against the loaded coverage and issues each
+   * request through the GOVERNED `timeline.preview.render` commit
+   * path — the same governed command the render button uses, never
+   * an unmediated route. Bounded: the plan's finite limits + the
+   * backend admission bounds cap all automatic work; failed/stale
+   * rows are never auto-retried. Caller supplies the playhead;
+   * invocations are throttled by the caller (attach / refresh /
+   * mode change / transport transitions — not per-frame). */
+  maybePrefetch(playhead: number,
+                requestSegment: (start: number, end: number)
+                  => Promise<unknown>): void {
+    if (!this.coverage) return;
+    const lim = this.coverage.limits;
+    const reqs = planPrefetch(this.hybridMode,
+      this.coverage.intervals, playhead, {
+        lookahead: lim.prefetch_lookahead_frames,
+        maxAuto: lim.max_auto_requests,
+        maxSegmentFrames: lim.max_segment_frames,
+      }, generatingFrames(this.segments, this.effProfile()));
+    for (const r of reqs) {
+      requestSegment(r.start_frame, r.end_frame)
+        .catch(() => { /* governed refusal — visible in job state */ });
+    }
   }
 
   /** P-4 — re-pull segment rows after lifecycle changes (job
@@ -215,13 +328,14 @@ export class PreviewCoordinator {
     this.refreshDiagnostics();
   }
 
-  /** The servable proxy row for one asset under the current
-   * selection — 'ready' + file_url only (the list route already
+  /** The servable proxy row for one asset under the current decode
+   * profile — 'ready' + file_url only (the list route already
    * rewrites stale/missing rows out of 'ready'). */
   private proxyFor(assetId: string): MediaProxy | null {
-    if (!this.sourceProfile) return null;
+    const prof = this.decodeProf;
+    if (!prof) return null;
     return this.proxies.find((p) =>
-      p.asset_id === assetId && p.profile === this.sourceProfile
+      p.asset_id === assetId && p.profile === prof
       && p.status === "ready" && p.file_url) ?? null;
   }
 
@@ -234,16 +348,49 @@ export class PreviewCoordinator {
     return row ? row.status : "missing";
   }
 
-  /** Ops where the selected representation exists. In proxy mode a
-   * clip without a servable proxy becomes 'refused' (the striped
-   * placeholder) — reported, never swapped back to the original. */
-  private applySelection(ops: DrawOp[]): DrawOp[] {
-    if (!this.sourceProfile) return ops;
+  /** The composite's current decode tier — flips only when the
+   * per-frame decision changes (never per-op); a flip disposes
+   * pooled elements so newly-created sources bind the new tier. */
+  private compositeSource: "original" | "proxy" | null = null;
+  /** The proxy profile decode-tier sources bind (explicit select or
+   * the unified quality under a 'proxy' decision); null = original. */
+  private decodeProf: string | null = null;
+
+  /** Resolve the composite decode tier for this frame's decision and
+   * recycle pooled sources on a flip. Explicit sourceProfile stays
+   * the sticky override (refused semantics preserved). */
+  private compositeDecode(decision: SourceDecision): string | null {
+    const want: "original" | "proxy" = this.sourceProfile
+      ? "proxy"
+      : (decision.source === "proxy" ? "proxy" : "original");
+    if (this.compositeSource !== want) {
+      this.compositeSource = want;
+      this.pool.disposeAll();
+      this.drawables.clear();
+    }
+    this.decodeProf = this.sourceProfile
+      ?? (want === "proxy" ? this.effProfile() : null);
+    return this.decodeProf;
+  }
+
+  /** Ops where the selected representation exists. Under an explicit
+   * proxy selection a clip without a servable proxy becomes
+   * 'refused' (the striped placeholder) — reported, never swapped
+   * back to the original. Under a hybrid 'proxy' decision the same
+   * verified rows decode, but a missing row falls back to the
+   * original bitmap (the interval already classified it faithful —
+   * an absent row is a transient, not a preference violation). */
+  private applySelection(ops: DrawOp[], prof: string | null): DrawOp[] {
+    if (!prof) return ops;
+    const refuse = this.sourceProfile != null;
     return ops.map((op) => {
       if (op.kind !== "clip") return op;
       const c = this.detail!.clips.find((x) => x.id === op.clipId)!;
-      return this.proxyFor(c.source_asset_id)
-        ? op : { ...op, kind: "refused" as const };
+      const row = this.proxies.find((p) =>
+        p.asset_id === c.source_asset_id && p.profile === prof
+        && p.status === "ready" && p.file_url);
+      if (row) return op;
+      return refuse ? { ...op, kind: "refused" as const } : op;
     });
   }
 
@@ -324,7 +471,7 @@ export class PreviewCoordinator {
       // One asset-metadata fetch per attach — probe fields drive
       // admission; nothing is invented. Proxy rows ride alongside:
       // they only matter when the user selects a proxy profile.
-      const [page, px, sg] = await Promise.all([
+      const [page, px, sg, cov] = await Promise.all([
         apiFetch<AssetPage>(
           `/api/projects/${projectId}/assets?limit=500`),
         apiFetch<{ proxies?: MediaProxy[] }>(
@@ -334,10 +481,12 @@ export class PreviewCoordinator {
           `/api/projects/${projectId}/timelines/${detail.id}`
           + "/preview-segments")
           .catch(() => ({ segments: [] as PreviewSegment[] })),
+        fetchCoverage(projectId, detail.id, this.effProfile()),
       ]);
       if (!this.isAttachCurrent(g)) return;
       this.proxies = px.proxies ?? [];
       this.segments = sg.segments ?? [];
+      this.coverage = cov;
       const assets: Record<string, Asset> = {};
       this.assetsMeta = {};
       for (const a of page.items) {
@@ -411,10 +560,14 @@ export class PreviewCoordinator {
     }
     this.gen++;
     const g = this.gen;
-    // P-4 — rendered mode: a ready segment covering n paints the
-    // engine's composite directly (verified presented-frame identity);
-    // per-clip ops never run on covered frames.
-    const seg = this.segmentFor(n);
+    // P-4/P-5 — a decided-rendered frame decodes the ready segment:
+    // the engine's composite paints directly (verified presented-
+    // frame identity); per-clip ops never run on covered frames.
+    const decision = this.decisionFor(n);
+    const seg = decision.source === "rendered"
+      ? coveringSegment(this.segments, n,
+          this.coverage ? this.effProfile() : this.segmentProfile)
+      : null;
     if (seg) {
       let res: FrameResult;
       try {
@@ -445,16 +598,24 @@ export class PreviewCoordinator {
       return n;
     }
     this.segDrawable = null;
-    // Uncovered frame in rendered mode — restore the honest
-    // interactive label (the rendered claim must not linger on
-    // approximated frames).
-    if (this.renderedMode) {
+    // P-5 — honest fidelity per decision: a rendered-required frame
+    // with no verified coverage is the explicit unavailable state,
+    // never a silently approximated composite (the composite still
+    // paints its decodable content — the label + coverage strip are
+    // the honest mark). Otherwise restore the interactive label
+    // (a rendered/unavailable claim must not linger on composited
+    // frames).
+    if (decision.source === "unavailable") {
+      this.setFidelity("unavailable — requires rendered preview");
+    } else {
       this.setFidelity(ad.hasVisual
         ? (this.verifiedMode ? "interactive — approximate"
           : "interactive — approximate (unverified frame mapping)")
         : "schematic");
     }
-    const ops = this.applySelection(compositePlan(detail, ad, n));
+    const prof = this.compositeDecode(decision);
+    const ops = this.applySelection(compositePlan(detail, ad, n),
+      prof);
     // Decode each op's frame (sequential keeps source count bounded;
     // superseded work drops at each await).
     for (const op of ops) {
@@ -516,8 +677,8 @@ export class PreviewCoordinator {
     if (detail.revision !== this.boundRevision) {
       this.markStale(); return null;
     }
-    // P-4 — covered frame: repaint the segment element's presented
-    // frame (no seeking during playback).
+    // P-4/P-5 — decided-rendered frame: repaint the segment
+    // element's presented frame (no seeking during playback).
     const seg = this.segmentFor(n);
     if (seg) {
       const src = this.segSources.peek(seg.id);
@@ -546,7 +707,21 @@ export class PreviewCoordinator {
       return presented;
     }
     this.segDrawable = null;
-    const ops = this.applySelection(compositePlan(detail, ad, n));
+    // P-5 — the fidelity badge tracks the decided source during
+    // playback too: an unavailable interval must not keep showing a
+    // prior 'interactive — approximate' claim.
+    const repaintDecision = this.decisionFor(n);
+    if (repaintDecision.source === "unavailable") {
+      this.setFidelity("unavailable — requires rendered preview");
+    } else {
+      this.setFidelity(ad.hasVisual
+        ? (this.verifiedMode ? "interactive — approximate"
+          : "interactive — approximate (unverified frame mapping)")
+        : "schematic");
+    }
+    const prof = this.compositeDecode(repaintDecision);
+    const ops = this.applySelection(compositePlan(detail, ad, n),
+      prof);
     const clipById = new Map(detail.clips.map((c) => [c.id, c]));
     const finalOps = ops.map((op) => {
       const d = this.drawables.get(op.clipId);
