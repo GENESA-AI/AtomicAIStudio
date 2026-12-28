@@ -48,6 +48,9 @@ vi.mock("../../../api/client", async (importActual) => {
       return Promise.resolve([{ ...row,
         spec: JSON.parse(JSON.stringify(row.spec)) }]); },
     listSpatialPaths: () => Promise.resolve([]),
+    /* AVEP-3-I4 — the FollowPanel's library fetch (empty: no follow
+     * bound to the test camera). */
+    listCameraFollows: () => Promise.resolve([]),
   };
 });
 

@@ -836,10 +836,11 @@ def test_clip_move_preserves_binding(client):
 
 def test_migration_downgrade_scope(settings):
     """R04 — alembic downgrade head→0033 drops ONLY the I1/I2 spatial
-    tables and the I3 camera tables (declared lossy: spatial/camera
-    state cannot be represented in the predecessor schema); pre-
-    existing tables and data survive; re-upgrade restores the
-    spatial + camera schema."""
+    tables, the I3 camera tables and the I4 camera_follows table
+    (declared lossy: spatial/camera/follow state cannot be
+    represented in the predecessor schema); pre-existing tables and
+    data survive; re-upgrade restores the spatial + camera +
+    follow schema."""
     import sqlalchemy as sa
     from alembic import command as alembic_command
     from alembic.config import Config
@@ -851,7 +852,7 @@ def test_migration_downgrade_scope(settings):
     engine = create_engine_for(settings.db_url)
     before = set(sa.inspect(engine).get_table_names())
     added = {"spatial_paths", "spatial_bindings", "spatial_templates",
-             "cameras", "camera_assignments"}
+             "cameras", "camera_assignments", "camera_follows"}
     assert added <= before
     cfg = Config()
     cfg.set_main_option("script_location",

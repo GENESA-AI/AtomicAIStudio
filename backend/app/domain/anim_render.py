@@ -512,6 +512,14 @@ def check_clip_renderable(c: dict, tl_fps: Fraction) -> None:
               f"('{cam.get('id')}') is committed — camera rendering "
               "is AVEP-3-I5 scope; disable the camera or unassign it "
               "before export")
+    # AVEP-3-I4 — an enabled camera-follow bound to the resolved
+    # camera is committed-but-unrenderable state. A disabled follow
+    # (or a disabled camera — already refused above) is inert.
+    fol = ((c.get("camera") or {}).get("follow")) or {}
+    if fol.get("enabled"):
+        _fail(f"clip {c['clip_id']}: an enabled camera follow "
+              f"('{fol.get('id')}') is committed — follow rendering "
+              "is AVEP-3-I5 scope; disable the follow before export")
     anim = c.get("animation") or {}
     channels = parse_channels(anim, c["clip_id"])
     if not channels:

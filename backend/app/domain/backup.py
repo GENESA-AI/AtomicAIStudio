@@ -40,6 +40,7 @@ from app.db.models import (
     AssetVersion,
     Camera,
     CameraAssignment,
+    CameraFollow,
     Character,
     DialogueSegment,
     EntityAssetLink,
@@ -86,8 +87,12 @@ from app.domain.storage import iter_chunks
 # v12 adds cameras + camera_assignments (AVEP-3-I3 — canonical camera
 # definitions and shot-level activations round-trip with identity
 # remapping; camera data is never silently omitted from packages).
+# v13 adds camera_follows (AVEP-3-I4 — camera-follow configurations
+# round-trip with identity remapping of their camera binding, target
+# clip refs and path refs inside spec_json; follow data is never
+# silently omitted from packages).
 # Older packages still import — missing sections restore as empty.
-FORMAT_VERSION = 12
+FORMAT_VERSION = 13
 # Iteration order is the restore order — dependencies come first
 # (assets are restored separately BEFORE this loop because
 # shots.thumbnail_asset_id and entity_assets.asset_id point at them).
@@ -139,6 +144,9 @@ ENTITY_TABLES = {
     # timeline + shot + camera — all restored above.
     "cameras": Camera,
     "camera_assignments": CameraAssignment,
+    # AVEP-3-I4 — follow configurations bind their camera (restored
+    # above); spec-embedded clip/path refs remap below.
+    "camera_follows": CameraFollow,
     # I4 — project-scoped preset definitions. The template is opaque
     # validated JSON; provenance clip/entity refs are historical
     # attribution, not live FKs. Shared presets (project_id NULL) are
@@ -654,6 +662,29 @@ def import_package(
                         if isinstance(pb, dict) and pb.get("path_id") in id_map:
                             pb["path_id"] = id_map[pb["path_id"]]
                             row["spec_json"] = json.dumps(spec, sort_keys=True)
+                    if key == "camera_follows":
+                        # AVEP-3-I4 — target clip refs and the path
+                        # constraint ref inside spec_json remap to the
+                        # restored identities (camera_id is a column
+                        # ref — _remap_ids already rewrote it).
+                        try:
+                            spec = json.loads(row.get("spec_json") or "{}")
+                        except (TypeError, ValueError):
+                            spec = {}
+                        changed = False
+                        for t in spec.get("targets") or []:
+                            if (isinstance(t, dict)
+                                    and t.get("clip_id") in id_map):
+                                t["clip_id"] = id_map[t["clip_id"]]
+                                changed = True
+                        pth = spec.get("path")
+                        if (isinstance(pth, dict)
+                                and pth.get("path_id") in id_map):
+                            pth["path_id"] = id_map[pth["path_id"]]
+                            changed = True
+                        if changed:
+                            row["spec_json"] = json.dumps(
+                                spec, sort_keys=True)
                     if key == "assembly_items":
                         # item_key is a composite 'kind:source_id' —
                         # _remap_ids can't rewrite it, so rebuild from

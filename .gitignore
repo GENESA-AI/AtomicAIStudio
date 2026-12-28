@@ -63,3 +63,4 @@ backend/data-app/
 backend/data-i12/
 # I3 app-run data (local dev)
 docs/i3-evidence/apprun*/
+docs/i4-evidence/apprun*/

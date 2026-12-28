@@ -1,0 +1,104 @@
+AVEP-3-I4 actual WebView2 qualification — i4run-1798423306745
+backend http://127.0.0.1:56758
+
+PASS — A — follow panel mounts; create commits a DISABLED row
+PASS — B — known-target selection commits fol.target.add
+PASS — C — mode + parameter editing through real controls
+PASS — D — framing-overlay anchor drag commits fol.anchor
+PASS — E — multi-target configuration
+PASS — F — path constraint + manual override
+PASS — G — Escape cancels the anchor drag
+PASS — H — pending cancellation keeps the row
+PASS — I — stale-revision refusal + recovery
+PASS — J — shared state: FollowBadge + enable refusal disclosure
+PASS — K — persistence across reload
+
+[1] attach — WebView2 CDP + live backend creds from the app
+   … creds via get_backend_info invoke — port 56758
+   OK — runtime: WebView2 page on :9231, backend http://127.0.0.1:56758
+[2] fixture — project + tiny mp4 + TWO clips + DISABLED camera (fallback) + path
+   OK — fixture: project e0f4bad7-395c-4d92-9321-6d674ffa5d9e, 2 clips + camera 'i4cam' (fallback, disabled) + path 'i4path'
+[3] navigate — Animation workspace → I4TL → clip → select 'i4cam'
+   OK — camera selected in the panel's library select: OK
+[4] A — follow panel mounts; create commits a DISABLED row
+   OK — follow panel mounted inside the camera inspector: OK
+   OK — create affordance present (no follow yet): OK
+   OK — create button clicked through real pointer: OK
+   OK — camerafollow row committed: OK
+   OK — created DISABLED by convention: OK
+   OK — one follow bound to 'i4cam': OK
+   OK — state line shows disabled + revision: OK
+[5] B — known-target selection commits fol.target.add
+   OK — two clips in the fixture timeline: OK
+   OK — target clip selectable in the dropdown: OK
+   OK — Add clicked through real pointer: OK
+   OK — committed spec carries the clip target: OK
+   OK — resolved target shows weight + anchor: OK
+[6] C — mode + parameter editing through real controls
+   OK — mode select → custom: OK
+   OK — fol.mode committed 'custom': OK
+   OK — tau field accepts input: OK
+   OK — fol.smooth committed tau_seconds=0.8: OK
+   OK — mode select → smooth: OK
+   OK — fol.mode committed 'smooth' once tau>0: OK
+   OK — mode select back → custom: OK
+   OK — fol.deadzone committed w=0.4 (normalized): OK
+   OK — dead-zone overlay renders: OK
+   OK — axes select → x: OK
+   OK — fol.axes committed 'x': OK
+[7] D — framing-overlay anchor drag commits fol.anchor
+   OK — anchor diamond rendered: OK
+   OK — panel idle before the gesture: OK
+   OK — mid-gesture readout shows the anchor drag: OK
+   … anchor committed u 0.5→0.600531914893617 (expected ~0.600), v 0.5→0.5487793083855681 (expected ~0.550)
+   OK — fol.anchor committed u within tolerance: OK
+   OK — fol.anchor committed v within tolerance: OK
+[8] E — multi-target configuration
+   OK — second clip selectable: OK
+   OK — committed spec carries BOTH targets: OK
+[9] F — path constraint + manual override
+   OK — path selectable: OK
+   OK — Constrain clicked: OK
+   OK — fol.path committed path_id: OK
+   OK — path mode 'project': OK
+   OK — path trajectory draws in the overlay: OK
+   OK — fol.override enabled: OK
+   OK — fol.override dx=120 committed: OK
+[10] G — Escape cancels the anchor drag
+   OK — escape kept the committed anchor: OK
+   OK — honest cancellation issue surfaced: OK
+[11] H — pending cancellation keeps the row
+   OK — delete previews a proposal: OK
+   OK — delete proposal staged: OK
+   OK — Cancel clicked: OK
+   OK — row NOT deleted on cancel: OK
+   OK — proposal cleared: OK
+[12] I — stale-revision refusal + recovery
+   OK — server bumped the row's revision: OK
+   OK — stale commit refused honestly (error surfaced): OK
+   OK — retry pinned the fresh revision and committed: OK
+[13] J — shared state: FollowBadge + enable refusal disclosure
+   OK — professional timeline pick: OK
+   OK — lane clip rendered + selectable: OK
+   OK — FollowBadge renders on the Professional surface: OK
+   OK — badge discloses inert (camera disabled — off state): OK
+   OK — professional timeline pick (post-reload): OK
+   OK — lane clip re-rendered: OK
+   OK — enabled follow + enabled camera discloses refusal: OK
+[14] K — persistence across reload
+   OK — committed follow row survived reload: OK
+   OK — committed spec identical across reopen: OK
+   OK — follow enabled state persisted: OK
+   OK — shared badge re-rendered after reopen: OK
+[15] summary
+   OK — PASS — A — follow panel mounts; create commits a DISABLED row
+   OK — PASS — B — known-target selection commits fol.target.add
+   OK — PASS — C — mode + parameter editing through real controls
+   OK — PASS — D — framing-overlay anchor drag commits fol.anchor
+   OK — PASS — E — multi-target configuration
+   OK — PASS — F — path constraint + manual override
+   OK — PASS — G — Escape cancels the anchor drag
+   OK — PASS — H — pending cancellation keeps the row
+   OK — PASS — I — stale-revision refusal + recovery
+   OK — PASS — J — shared state: FollowBadge + enable refusal disclosure
+   OK — PASS — K — persistence across reload

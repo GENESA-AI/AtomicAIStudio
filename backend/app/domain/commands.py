@@ -176,6 +176,11 @@ SUPPORTED_COMMANDS = {
     "camera.create", "camera.update", "camera.duplicate",
     "camera.delete", "camera.ops",
     "timeline.camera.assign", "timeline.camera.unassign",
+    # AVEP-3-I4 — deterministic camera-follow configurations: project
+    # entities bound 1:1 to cameras (own revision trail).
+    "camerafollow.create", "camerafollow.update",
+    "camerafollow.duplicate", "camerafollow.delete",
+    "camerafollow.ops",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
 }
@@ -224,6 +229,12 @@ TIMELINE_CAMERA_COMMANDS = {
 CAMERA_COMMANDS = {
     "camera.create", "camera.update", "camera.duplicate",
     "camera.delete", "camera.ops"}
+# AVEP-3-I4 — project-entity camera-follow commands (own revision
+# trail — the same class as the camera library).
+CAMERAFOLLOW_COMMANDS = {
+    "camerafollow.create", "camerafollow.update",
+    "camerafollow.duplicate", "camerafollow.delete",
+    "camerafollow.ops"}
 GENERATION_COMMANDS = {"generate.image.mock", "generate.image",
                        "generate.image.persistent", "generate.video",
                        "generate.text.cloud", "generate.image.cloud",
@@ -696,6 +707,13 @@ def _summary(command_type: str, payload: dict) -> str:
             return (f"Apply {len(payload.get('operations') or [])} "
                     "camera edits")
         return f"{op.capitalize()} camera"
+    if command_type.startswith("camerafollow."):
+        # AVEP-3-I4 — camera-follow entity mutations
+        op = command_type.rsplit(".", 1)[1]
+        if op == "ops":
+            return (f"Apply {len(payload.get('operations') or [])} "
+                    "follow edits")
+        return f"{op.capitalize()} camera follow"
     return command_type
 
 
@@ -2505,6 +2523,8 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
                                    payload)
     if command_type.startswith("camera."):
         _validate_camera(session, project, command_type, payload)
+    if command_type.startswith("camerafollow."):
+        _validate_camerafollow(session, project, command_type, payload)
     return warnings
 
 
@@ -2691,6 +2711,104 @@ def _validate_camera(session: Session, project: Project,
             cs.plan_camera_ops(session, row,
                                payload.get("operations"))
         except cs.CameraStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+
+
+def _validate_camerafollow(session: Session, project: Project,
+                           command_type: str, payload: dict) -> None:
+    """AVEP-3-I4 — shape + existence + revision pin for the governed
+    camera-follow library. Spec deep validation, target/path
+    existence and op staging run inside camera_follow_store so
+    preview surfaces the identical refusal."""
+    from app.domain import camera_follow_store as cfs
+    from app.domain import camera_store as cs
+    from app.domain import camera_follow as F
+    allowed = {
+        "camerafollow.create": {"camera_id", "spec", "enabled"},
+        "camerafollow.update": {"follow_id", "spec", "enabled",
+                                "expected_follow_revision"},
+        "camerafollow.duplicate": {"follow_id", "camera_id"},
+        "camerafollow.delete": {"follow_id", "expected_follow_revision"},
+        "camerafollow.ops": {"follow_id", "expected_follow_revision",
+                             "operations"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    if command_type == "camerafollow.create":
+        try:
+            cam = cs._camera_row(session, project.id,
+                                 str(payload.get("camera_id") or ""))
+        except KeyError:
+            raise CommandError(
+                404, "camera not found in this project") from None
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        try:
+            specd = F.validate_spec(
+                payload.get("spec")
+                if payload.get("spec") is not None
+                else {"version": F.SCHEMA_VERSION})
+        except F.FollowError as exc:
+            raise CommandError(422, str(exc)) from exc
+        try:
+            cfs._check_target_clips(session, project.id, specd)
+            if cfs._follow_for_camera(session, cam.id) is not None:
+                raise CommandError(
+                    422, f"camera '{cam.id}' already has a follow "
+                         "configuration")
+        except cfs.FollowStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+        return
+    try:
+        row = cfs._follow_row(session, project.id,
+                              str(payload.get("follow_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "camera follow not found in this project") from None
+    pin = payload.get("expected_follow_revision")
+    if pin is not None:
+        if not isinstance(pin, int) or isinstance(pin, bool):
+            raise CommandError(
+                422, "expected_follow_revision must be an integer")
+        if pin != row.revision:
+            raise CommandError(
+                422, "follow revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+    if command_type == "camerafollow.duplicate":
+        try:
+            cam = cs._camera_row(session, project.id,
+                                 str(payload.get("camera_id") or ""))
+        except KeyError:
+            raise CommandError(
+                404, "target camera not found in this project"
+            ) from None
+        if cfs._follow_for_camera(session, cam.id) is not None:
+            raise CommandError(
+                422, f"camera '{cam.id}' already has a follow "
+                     "configuration")
+    if command_type == "camerafollow.update":
+        if payload.get("spec") is not None:
+            try:
+                cfs._check_target_clips(
+                    session, project.id,
+                    F.validate_spec(payload["spec"]))
+            except (F.FollowError, cfs.FollowStoreError) as exc:
+                raise CommandError(422, str(exc)) from exc
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        if payload.get("spec") is None and payload.get("enabled") is None:
+            raise CommandError(422, "nothing to update")
+    if command_type == "camerafollow.ops":
+        try:
+            cfs.plan_follow_ops(session, row,
+                                payload.get("operations"))
+        except cfs.FollowStoreError as exc:
             raise CommandError(422, str(exc)) from exc
 
 
@@ -4254,6 +4372,16 @@ def preview(session: Session, project: Project, *, command_type: str, payload: d
                 session, _row, command_type, payload)
         except CommandError:
             pass
+    if command_type.startswith("camerafollow."):
+        # AVEP-3-I4 — the approval pins the resolved follow document
+        # (revision + spec) so a commit on a stale library view
+        # refuses; camerafollow.ops previews the staged op effects.
+        try:
+            _frow = _resolve_follow_row(session, project, payload)
+            out["resolved_camerafollow"] = _follow_resolved_state(
+                session, _frow, command_type, payload)
+        except CommandError:
+            pass
     if command_type.startswith("keyframe.") \
             and command_type != "keyframe.create":
         # A3 — the approval pins keyframe state (revision + gen-relevant
@@ -4721,6 +4849,7 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     _cam_idmap = _cs.copy_project_cameras(
         session, project.id, clone.id, _path_idmap)
     session.flush()
+    _all_clip_map: dict[str, str] = {}   # AVEP-3-I4 — follow targets
 
     for tl in session.execute(
         select(Timeline).where(Timeline.project_id == project.id)
@@ -4776,6 +4905,7 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
             # AVEP-3-I1 — clip bindings copy with the clip (path ids
             # are remapped to the copied paths below).
             _ss.copy_clip_spatial(session, clone.id, old_id, nid)
+        _all_clip_map.update(tl_clip_map)
         for x in _tld.list_crossfades(session, tl.id):
             if (x.out_clip_id in tl_clip_map
                     and x.in_clip_id in tl_clip_map):
@@ -4805,6 +4935,13 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     # timeline loop).
     from app.domain import spatial_store as _ss
     _ss.remap_binding_paths(session, clone.id, _path_idmap)
+    session.flush()
+
+    # AVEP-3-I4 — camera follows copy under their copied cameras;
+    # target clip ids + path refs remap through the cloned maps.
+    from app.domain import camera_follow_store as _cfs
+    _cfs.copy_project_follows(session, project.id, clone.id,
+                              _cam_idmap, _all_clip_map, _path_idmap)
     session.flush()
 
     # AVEP-3-I2 — project-scoped durable spatial templates duplicate to
@@ -4949,6 +5086,33 @@ def _camera_resolved_state(session: Session, row, command_type: str,
     return out
 
 
+def _resolve_follow_row(session: Session, project: Project,
+                        payload: dict):
+    from app.domain import camera_follow_store as cfs
+    try:
+        return cfs._follow_row(session, project.id,
+                               str(payload.get("follow_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "camera follow not found in this project") from None
+
+
+def _follow_resolved_state(session: Session, row, command_type: str,
+                           payload: dict) -> dict:
+    """Preview surface for camerafollow.* commands — the current
+    follow document plus, for camerafollow.ops, the staged effects."""
+    from app.domain import camera_follow_store as cfs
+    out = cfs.follow_state(row)
+    if command_type == "camerafollow.ops":
+        try:
+            plan = cfs.plan_follow_ops(session, row,
+                                       payload.get("operations"))
+            out["operations"] = plan["effects"]
+        except cfs.FollowStoreError:
+            pass
+    return out
+
+
 def _commit_camera(session: Session, project: Project,
                    command: CreativeCommand, command_type: str,
                    payload: dict, audit: dict) -> None:
@@ -5000,6 +5164,68 @@ def _commit_camera(session: Session, project: Project,
                  if k in e}
                 for e in effects]
     except cs.CameraStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+
+
+def _commit_camerafollow(session: Session, project: Project,
+                         command: CreativeCommand, command_type: str,
+                         payload: dict, audit: dict) -> None:
+    """AVEP-3-I4 — governed camera-follow mutations inside the same
+    command transaction; failure rolls everything back."""
+    from app.domain import camera_follow_store as cfs
+    from app.domain import camera_store as cs
+    try:
+        if command_type == "camerafollow.create":
+            cam = _resolve_camera_row(session, project,
+                                      {"camera_id":
+                                       payload.get("camera_id")})
+            row = cfs.create_follow(
+                session, project.id, cam, spec=payload.get("spec"),
+                enabled=payload.get("enabled", False),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["after"]["camera_follow"] = cfs.follow_state(row)
+            return
+        row = _resolve_follow_row(session, project, payload)
+        pin = payload.get("expected_follow_revision")
+        if pin is not None and pin != row.revision:
+            raise CommandError(
+                422, "follow revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+        audit["before"]["camera_follow"] = cfs.follow_state(row)
+        if command_type == "camerafollow.update":
+            out = cfs.follow_state(cfs.update_follow(
+                session, row, spec=payload.get("spec"),
+                enabled=payload.get("enabled"),
+                command_id=command.id,
+                summary=_summary(command_type, payload)))
+            audit["after"]["camera_follow"] = out
+        elif command_type == "camerafollow.duplicate":
+            cam = _resolve_camera_row(session, project,
+                                      {"camera_id":
+                                       payload.get("camera_id")})
+            dup = cfs.create_follow(
+                session, project.id, cam,
+                spec=cfs.follow_spec(row), enabled=row.enabled,
+                command_id=command.id,
+                summary="Duplicated camera follow")
+            audit["after"]["camera_follow"] = cfs.follow_state(dup)
+        elif command_type == "camerafollow.delete":
+            cfs.delete_follow(session, row)
+            audit["after"]["camera_follow"] = {"deleted": row.id}
+        else:  # camerafollow.ops
+            effects = cfs.commit_follow_ops(
+                session, row, payload.get("operations"),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["after"]["camera_follow"] = cfs.follow_state(row)
+            audit["after"]["follow_ops"] = [
+                {k: e[k] for k in (
+                    "op", "action", "clip_id", "field", "before",
+                    "after") if k in e}
+                for e in effects]
+    except cfs.FollowStoreError as exc:
         raise CommandError(422, str(exc)) from exc
 
 
@@ -6717,6 +6943,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("spatial.template."):
         _commit_spatial_template(session, project, command,
                                  command_type, payload, audit)
+
+    elif command_type.startswith("camerafollow."):
+        _commit_camerafollow(session, project, command, command_type,
+                             payload, audit)
 
     elif command_type.startswith("camera."):
         _commit_camera(session, project, command, command_type,

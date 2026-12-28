@@ -18,6 +18,8 @@ const listCamerasMock = vi.fn(() => Promise.resolve([]));
 vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
   listCameras: () => listCamerasMock(),
+  /* AVEP-3-I4 — the follow library (empty: no follow rows staged). */
+  listCameraFollows: () => Promise.resolve([]),
 }));
 vi.mock("../../../api/commands", () => ({
   commitCommand: (...a: unknown[]) => commitCommand(...a),

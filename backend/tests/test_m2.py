@@ -551,8 +551,9 @@ def test_backup_roundtrip_preserves_storyboard(client, tmp_path):
     # v7 adds the timeline EDL + assembly plans; I2 — v8 adds
     # anim_channels; I4 — v9 adds anim_presets; AVEP-3-I1 — v10 adds
     # spatial paths/bindings; AVEP-3-I2 — v11 adds spatial_templates;
-    # older readers ignore unknown sections.
-    assert manifest["format_version"] == 12
+    # AVEP-3-I3 — v12 adds cameras; AVEP-3-I4 — v13 adds
+    # camera_follows; older readers ignore unknown sections.
+    assert manifest["format_version"] == 13
     assert len(manifest["entities"]["scenes"]) == 1
     assert len(manifest["entities"]["shots"]) == 1
     assert len(manifest["entities"]["shot_characters"]) == 1

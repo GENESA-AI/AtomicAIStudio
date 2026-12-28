@@ -14,7 +14,7 @@ import {
 } from "./anim/animBridge";
 import type { AnimOp } from "./anim/animBridge";
 import { SpatialBadge } from "./anim/SpatialPanel";
-import { CameraBadge } from "./anim/CameraPanel";
+import { CameraBadge, FollowBadge } from "./anim/CameraPanel";
 import { PreviewPlayer } from "./preview/PreviewPlayer";
 
 /** AVEP-1-I4 — Guided Edit workspace.
@@ -292,6 +292,7 @@ export function GuidedEditPage() {
                     </span>
                     <SpatialBadge clip={c} />
                     <CameraBadge clip={c} />
+                    <FollowBadge clip={c} />
                   </button>
                 );
               })}

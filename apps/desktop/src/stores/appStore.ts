@@ -152,12 +152,33 @@ export interface AssistantSession {
     clipId: string | null;
     shotId: string | null;
   } | null;
+  /** AVEP-3-I4 — resolved camera-follow request: the ORDERED plan of
+   * governed camerafollow.* commands produced by the bounded follow
+   * grammar — each step previews + commits separately, strictly in
+   * order; the ops step's follow id resolves after create commits. */
+  followRequest: {
+    label: string;
+    /** staged fol.* ops for the camerafollow.ops step. */
+    ops: Record<string, unknown>[];
+    stepLabels: string[];
+    /** governed command per step — parallels stepLabels exactly. */
+    stepCommands: string[];
+    /** index of the next uncommitted step (0..stepLabels.length). */
+    stepIndex: number;
+    /** camera the follow binds to (resolved at interpret time). */
+    targetCameraId: string;
+    /** follow id produced by the create step (null = existing row,
+     * resolved from the follow library by camera_id). */
+    createdFollowId: string | null;
+    /** the clip context the plan was pinned to (the follow target). */
+    clipId: string;
+  } | null;
   note: string | null;
 }
 export const EMPTY_ASSISTANT_SESSION: AssistantSession = {
   recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
   graphRequest: null, presetRequest: null, spatialRequest: null,
-  cameraRequest: null,
+  cameraRequest: null, followRequest: null,
   note: null,
 };
 

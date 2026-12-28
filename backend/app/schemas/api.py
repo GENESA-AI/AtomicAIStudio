@@ -173,6 +173,10 @@ CommandType = Literal[
     "camera.create", "camera.update", "camera.duplicate",
     "camera.delete", "camera.ops",
     "timeline.camera.assign", "timeline.camera.unassign",
+    # AVEP-3-I4 — camera-follow cinematic automation.
+    "camerafollow.create", "camerafollow.update",
+    "camerafollow.duplicate", "camerafollow.delete",
+    "camerafollow.ops",
 ]
 
 
@@ -238,6 +242,10 @@ class CommandProposalOut(BaseModel):
     # resolved assignment scope + camera document.
     resolved_camera: dict[str, Any] | None = None
     resolved_camera_assignment: dict[str, Any] | None = None
+    # AVEP-3-I4 — camerafollow.* commands pin the resolved follow
+    # document (revision + spec) via expected_follow_revision;
+    # camerafollow.ops adds the staged operation effects.
+    resolved_camerafollow: dict[str, Any] | None = None
     # A1 — shotlist.scaffold/sync only: the full deterministic diff
     # (adds/updates/archive-only removals/manual-edit conflicts) the
     # approval surfaces; destructive entries apply only via explicit

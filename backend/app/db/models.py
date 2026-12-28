@@ -1492,6 +1492,33 @@ class Camera(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CameraFollow(Base):
+    """AVEP-3-I4 — canonical camera-follow configuration
+    (``camerafollow/v1``).
+
+    One row binds one camera to one versioned deterministic
+    camera-follow configuration — stable identity, own revision
+    counter + ``entity_revisions`` trail; a project entity like the
+    camera itself (not timeline state). ``camera_id`` is UNIQUE +
+    RESTRICT: a follow is never silently rebound and a followed
+    camera is never deleted out from under its configuration. Follow
+    targets are authored timeline-clip identities inside the spec —
+    resolution is deterministic (a foreign/deleted/out-of-range
+    target is unavailable, never silently reassigned)."""
+
+    __tablename__ = "camera_follows"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    camera_id: Mapped[str] = mapped_column(ForeignKey("cameras.id", ondelete="RESTRICT"), unique=True, index=True)
+    contract: Mapped[str] = mapped_column(String(30), default="camerafollow/v1")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    spec_json: Mapped[str] = mapped_column(Text, default="{}")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CameraAssignment(Base):
     """AVEP-3-I3 — shot-level camera activation for one timeline.
 
