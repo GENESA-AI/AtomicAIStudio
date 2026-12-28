@@ -465,9 +465,27 @@ class TestQMSpatialDecoded:
         tx_, ty_ = _decasteljau_tan((0, 0), (60, 0), (60, 40),
                                     (0, 40), 29 / 59.0)
         assert abs(math.degrees(math.atan2(ty_, tx_))) > 60.0
-        b_mid = _marker_at(_frame(out, 89))
-        assert b_mid is not None and b_mid[3] > b_mid[2], (
-            f"tangent orientation missing at u≈0.5: bbox {b_mid}")
+        img89 = _frame(out, 89)
+        b_mid = _marker_at(img89)
+        if b_mid is None or b_mid[3] <= b_mid[2]:
+            import base64, io
+            buf = io.BytesIO()
+            img89.save(buf, format="PNG")
+            rows = []
+            for gy in range(0, 120, 4):
+                rows.append("".join(
+                    "#" if any(
+                        _is_magenta(img89.getpixel((x, y)))
+                        for y in range(gy, min(gy + 4, 120))
+                        for x in range(gx, min(gx + 4, 160)))
+                    else "."
+                    for gx in range(0, 160, 4)))
+            raise AssertionError(
+                f"tangent orientation missing at u≈0.5: bbox {b_mid}"
+                f" f88={_marker_at(_frame(out, 88))}"
+                f" f90={_marker_at(_frame(out, 90))}"
+                f"\n" + "\n".join(rows) +
+                f"\npng64={base64.b64encode(buf.getvalue()).decode()}")
 
 
 @pytest.mark.usefixtures("media_tools")
