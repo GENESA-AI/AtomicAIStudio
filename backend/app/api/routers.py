@@ -3772,6 +3772,99 @@ def active_camera(timeline_id: str,
     return res
 
 
+# ---------- camera follows (AVEP-3-I4) ----------
+
+@api_router.get("/api/projects/{project_id}/camera-follows")
+def list_camera_follows(project: Project = Depends(get_project),
+                        db: Session = Depends(get_db)):
+    """The project's camera-follow library (camerafollow/v1 rows,
+    bounded per project). Mutations go through the governed
+    camerafollow.* commands."""
+    from app.domain import camera_follow_store
+    return camera_follow_store.list_follows(db, project.id)
+
+
+@api_router.get("/api/projects/{project_id}/camera-follows/{follow_id}")
+def get_camera_follow(follow_id: str,
+                      project: Project = Depends(get_project),
+                      db: Session = Depends(get_db)):
+    from app.domain import camera_follow_store
+    try:
+        return camera_follow_store.follow_state(
+            camera_follow_store._follow_row(db, project.id, follow_id))
+    except KeyError:
+        raise HTTPException(404, "camera follow not found in this "
+                                "project") from None
+
+
+@api_router.get(
+    "/api/projects/{project_id}/timelines/{timeline_id}/follow-eval")
+def follow_eval(timeline_id: str,
+                project: Project = Depends(get_project),
+                db: Session = Depends(get_db),
+                frame: int = Query(0, ge=0)):
+    """Deterministic follow evaluation at one timeline frame: the
+    active camera's bound follow resolves its authored clip targets
+    and composes the canonical camerafollow/v1 result (deterministic
+    bounded reconstruction — identical for any evaluation order).
+    Authoring evaluation only — rendered follow output is I5 scope."""
+    from fractions import Fraction
+    from app.domain import camera as C
+    from app.domain import camera_follow as F
+    from app.domain import camera_follow_store as cfs
+    from app.domain import camera_store
+    from app.domain import timeline as tld
+    try:
+        tl = tld.get_timeline(db, project.id, timeline_id)
+    except KeyError:
+        raise HTTPException(404, "timeline not found in this "
+                                "project") from None
+    res = camera_store.timeline_camera_at(db, tl, frame)
+    out = {"frame": frame, "resolution": res, "follow": None,
+           "evaluated": None}
+    if not res.get("camera_id"):
+        return out
+    try:
+        cam = camera_store._camera_row(db, project.id,
+                                       res["camera_id"])
+    except KeyError:
+        return out
+    frow = cfs._follow_for_camera(db, cam.id)
+    if frow is None:
+        return out
+    st = cfs.follow_state(frow)
+    out["follow"] = {"id": frow.id, "enabled": bool(frow.enabled),
+                     "revision": frow.revision, "spec": st["spec"]}
+    if not (frow.enabled and cam.enabled):
+        return out
+    spec = camera_store.camera_state(cam)["spec"]
+    tl_fps = Fraction(tl.fps_num, tl.fps_den)
+    comp_w = float(project.width or 1920)
+    comp_h = float(project.height or 1080)
+    driving = None
+    if res.get("clip_id"):
+        for c in tld.list_clips(db, tl.id):
+            if c.id == res["clip_id"]:
+                driving = c
+                break
+    base = (driving.start_frames if driving is not None else 0)
+    cam_path_doc = camera_store._path_doc_for(
+        db, project.id, (spec.get("path") or {}).get("path_id"))
+
+    def _authored(tl_frame: int) -> dict:
+        return C.eval_camera(spec, tl_frame - base,
+                             path_doc=cam_path_doc)["params"]
+
+    resolver = cfs.make_target_resolver(db, tl, comp_w, comp_h, tl_fps)
+    fpath_doc = camera_store._path_doc_for(
+        db, project.id, st["spec"]["path"]["path_id"])
+    out["evaluated"] = F.eval_follow(
+        st["spec"], frame, resolve_target=resolver,
+        eval_authored=_authored, comp_w=comp_w, comp_h=comp_h,
+        fps=float(tl_fps), path_doc=fpath_doc)
+    return out
+
+
 # ---------- bibles ----------
 # NOTE: registered after all literal /api/projects/{id}/<name> routes —
 # FastAPI matches in order and {etype} would otherwise shadow them.

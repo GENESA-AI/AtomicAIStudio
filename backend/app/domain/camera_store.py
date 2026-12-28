@@ -211,8 +211,9 @@ def duplicate_camera(session: Session, row: Camera,
 
 
 def delete_camera(session: Session, row: Camera) -> None:
-    """Refuse while any assignment references the camera — unassign
-    first (domain-level referential integrity; the RESTRICT FK is the
+    """Refuse while any assignment references the camera or a follow
+    configuration binds it — unassign/delete the follow first
+    (domain-level referential integrity; the RESTRICT FKs are the
     last line)."""
     bound = session.execute(
         select(CameraAssignment.id).where(
@@ -220,6 +221,13 @@ def delete_camera(session: Session, row: Camera) -> None:
     if bound:
         _fail(f"camera '{row.id}' is assigned on {len(bound)} "
               "timeline(s) — unassign before deleting")
+    # AVEP-3-I4 — a bound camera_follow is meaningful configuration:
+    # explicit referential refusal, never silent deletion.
+    from app.domain import camera_follow_store as cfs
+    n_follow = cfs.delete_camera_follows(session, row.id)
+    if n_follow:
+        _fail(f"camera '{row.id}' has a follow configuration — "
+              "delete the follow before deleting the camera")
     session.delete(row)
     session.flush()
 
@@ -1212,6 +1220,9 @@ def delete_project_cameras(session: Session, project_id: str) -> None:
                 CameraAssignment.project_id == project_id)
     ).scalars().all():
         session.delete(r)
+    # AVEP-3-I4 — follow rows drop before their cameras (RESTRICT).
+    from app.domain import camera_follow_store as cfs
+    cfs.delete_project_follows(session, project_id)
     for r in session.execute(
             select(Camera).where(Camera.project_id == project_id)
     ).scalars().all():
@@ -1246,11 +1257,16 @@ def clip_camera(session: Session, tl: Timeline, clip: TimelineClip
         {"version": 1,
          "camera": null | {"id", "name", "enabled", "spec"},
          "assignment": null | {"id", "shot_id", "camera_id"},
-         "source": "shot" | "timeline" | None}
+         "source": "shot" | "timeline" | None,
+         "follow": null | {"id", "enabled", "spec", "revision"}}
 
     ``camera.enabled`` False means a committed-but-inert camera —
     neutral behavior preserved (never a silent omission: the EDL
-    carries the committed state).
+    carries the committed state). ``follow`` is the AVEP-3-I4
+    camerafollow/v1 bound to the resolved camera — a committed
+    enabled follow composes only when its camera is enabled (an
+    enabled camera already refuses render/export honestly; a disabled
+    camera makes the follow inert).
     """
     shot_id = getattr(clip, "shot_id", None)
     row = (_assignment_row(session, tl.id, shot_id)
@@ -1266,11 +1282,17 @@ def clip_camera(session: Session, tl: Timeline, clip: TimelineClip
             cam_state = {"id": cam.id, "name": cam.name,
                          "enabled": bool(cam.enabled),
                          "spec": camera_spec(cam)}
+    # AVEP-3-I4 — the follow bound to the resolved camera rides the
+    # same serialization (committed state, never silently omitted).
+    from app.domain import camera_follow_store as cfs
+    follow = cfs.clip_camera_follow(
+        session, cam_state["id"] if cam_state else None)
     return {"version": PERSIST_VERSION,
             "camera": cam_state,
             "assignment": (assignment_state(row) if row is not None
                            else None),
-            "source": source}
+            "source": source,
+            "follow": follow}
 
 
 def eval_clip_camera(session: Session, tl: Timeline, clip: TimelineClip,

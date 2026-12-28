@@ -1,0 +1,79 @@
+{
+  "artifact": "avep3-i3-baseline-promotion",
+  "schema": "avep1-i6-baseline-promotion/v1",
+  "created_utc": "2026-12-28T00:55:00Z",
+  "authority": "promotion authority: binding AVEP-3-I3-QM and AVEP-3-I3-QM-R1 owner decisions (Option B — permanent frontend reliability correction, conditional merge, actual merged-main qualification, I3-only promotions and definitive closeout) and actual merged-main verification at run 52191927881/1; RECORD LOCATION: this file lives in the authorized task evidence context (docs/i3-evidence/, gitignored) — repository publication of the I3 promotion record remains deferred to separately authorized create-only documentation scope; this record memorializes an already-effective promotion",
+  "promotion": {
+    "substantive_checkpoint": {
+      "commit": "52f0a4aa8197906b2026ca60cdf9d8ff5397b696",
+      "tree": "6e58973a6b8d5718d79e500baca43465c19553aa",
+      "parents": [
+        "388d0ac22dc14fc092e5e624f565057082d24deb",
+        "a849fc06335fad781ed452f61ce29484c7e867ef"
+      ],
+      "merged_utc": "2026-12-28T00:02:00Z",
+      "note": "exact-head merge of corrective PR #292 (QM-R1 frontend teardown-race fix) onto merged I3 main 388d0ac2 via gh pr merge --match-head-commit; head tree, tested tree and merged tree byte-identical (6e58973a); the I3 substantive content itself merged at PR #291 (388d0ac2, merged 2026-12-27T22:46:35Z) — both commits carry the I3 authority"
+    },
+    "implementation": {
+      "prs": [291, 292],
+      "candidate": "6ca8b7de8ee4098c1c9e8bb9db367b78c9ac6d55",
+      "corrective": "a849fc06335fad781ed452f61ce29484c7e867ef",
+      "base": "4a3baffaea931096834f8e1cc8caf3250ebae38c",
+      "tested_merge": "140d1face67ca3e9dfce95c6dea813cc748f1a74",
+      "scope": "AVEP-3-I3 virtual camera engine — cameraspec/v1 canonical model (static/keyframed channels, path binding, pivot/aspect), backend authoritative evaluation + TypeScript mirror parity, camera library + shot/fallback assignments, framing presets + guides, inspector + viewport framing controls, contextual camera assistant, governed camera.* + timeline.camera.* UCC, migration 0036_i3, backup v12, honest-2D export refusal; QM-R1 adds the ModelManagerPage test teardown-race correction only",
+      "candidate_ci": "52179351603/1 — PR-head run, all executed checks green (+34 canonical members)",
+      "corrective_ci": "52189114936/1 — test-only PR: changes + frontend + governance-accept executed; backend/tauri/package path-skipped by PR classifier"
+    },
+    "merged_main_ci": {
+      "run": 52191927881,
+      "attempt": 1,
+      "event": "push",
+      "branch": "main",
+      "conclusion": "success",
+      "tested_sha": "52f0a4aa8197906b2026ca60cdf9d8ff5397b696",
+      "executed_checks": 13,
+      "passed_checks": 13,
+      "note": "13/13 executed and successful — changes, frontend, tauri-check, package, governance-accept, backend 3.12 (three shards + union) and backend 3.14 (three shards + union); the earlier merged-main run 52183367727/1 (on 388d0ac2) failed frontend on an unhandled post-teardown error and is preserved as failed evidence, never reclassified"
+    },
+    "backend_collection": {
+      "canonical_count_per_interpreter": 5841,
+      "python_3_12": 5841,
+      "python_3_14": 5841,
+      "reported_outcome_per_interpreter": "5,838 passed + 3 approved environment-conditional skips, zero failures (protected 729 passed within reference shard; unprotected 1,249 passed + 3 skips)",
+      "partition": [1946, 1914, 1981],
+      "partition_recipe": "partition-sha256-be64modn/v1",
+      "canonical_set_sha256": "787b13ac91377af697f6cd0d62b6fc5f9127cf02a4452e8a878b1e63f1a4b4af",
+      "canonical_order_sha256": "90ef4f1ceed6c884f2edb99b0337cfc2f96ebd24905bbac7cfceea23bf6e25ab",
+      "plan_sha256": "59059bad7d194a3f6f4db98fa6a7a6f20d8b88ee26de812fd816b68114df288c",
+      "recipes": ["nodeid-set-lf-utf8/v1", "nodeid-order-lf-utf8/v1"],
+      "skip_identities": [
+        "tests/test_c15_cli_detect.py::test_symlinked_ancestor_rejected",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_port_collision_fails",
+        "tests/test_m4_2a.py::TestRealSdServer::test_real_stdout_is_drained"
+      ],
+      "digest_provenance": "full digests measured from the retained union-verification artifacts of merged-main run 52191927881/1 (identical on both interpreters and on candidate run 52179351603/1); identity delta vs I2 baseline 5,807: 36 additions / 2 removals, net +34 — 34 new test_avep3_i3_camera.py nodes + 2 renamed (add+remove) test_avep3_i2_templates.py nodes",
+      "violations": []
+    },
+    "frontend_baseline": {
+      "previous": { "tests": 1209, "files": 76 },
+      "promoted": { "tests": 1243, "files": 79 },
+      "delta": "+34 tests / +3 files vs I2 — camera evaluation/bridge/panel/assistant coverage, the three QM-B correction regressions, and the QM-R1 teardown-race correction; 1,243/1,243 passed with ZERO unhandled errors on merged-main run 52191927881/1",
+      "typecheck": "tsc -b (strict) + tsc -p tsconfig.test.json --noEmit + vite build — clean on merged-main"
+    },
+    "installer_artifact": {
+      "artifact": "atomic-dream-engine-nsis",
+      "artifact_id": 18009998036,
+      "archive_bytes": 77112093,
+      "archive_sha256": "95b0ba6f26c5a5b74115b10648d8f1b201b9c32a2bc65f19ea0fe40787c50ee4",
+      "executable": "Atomic Dream Engine_0.1.0_x64-setup.exe",
+      "executable_bytes": 77107638,
+      "executable_sha256": "0d3005c2e5f2b73311bef718e0c1c332801e214ff5557a858c24ebeb1683aade",
+      "note": "measured from the retained artifact download of merged-main run 52191927881/1; no installer execution performed"
+    },
+    "persistence_authority": {
+      "migration_head": "0036_i3",
+      "backup_format_version": 12
+    },
+    "findings": "I3-F01..F04, I3-QM-F01, I3-QM-F02 remain formally OPEN; I3-L01..L14 dispositions carried in the QM-R1 consolidated report; all I1/I2 findings and owner exceptions preserved"
+  }
+}

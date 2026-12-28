@@ -90,6 +90,33 @@ export async function activeCamera(
     `/active-camera?frame=${frame}`);
 }
 
+/** AVEP-3-I4 — the project's camera-follow library
+ * (camerafollow/v1 rows). Mutations go through the governed
+ * camerafollow.* commands. */
+export async function listCameraFollows(
+  projectId: string,
+): Promise<import("./types").CameraFollowRow[]> {
+  return apiFetch(`/api/projects/${projectId}/camera-follows`);
+}
+
+export async function getCameraFollow(
+  projectId: string, followId: string,
+): Promise<import("./types").CameraFollowRow> {
+  return apiFetch(`/api/projects/${projectId}/camera-follows/${followId}`);
+}
+
+/** Deterministic follow evaluation for one timeline frame — the
+ * active camera's bound follow resolves its authored clip targets
+ * and composes the canonical camerafollow/v1 result (authoring
+ * evaluation, never rendered output). */
+export async function followEvalAt(
+  projectId: string, timelineId: string, frame: number,
+): Promise<import("./types").FollowEvalOut> {
+  return apiFetch(
+    `/api/projects/${projectId}/timelines/${timelineId}` +
+    `/follow-eval?frame=${frame}`);
+}
+
 /** B-3c — backend-authoritative LoRA resolution preview. Read-only:
  * nothing is queued, written, staged, or executed; the result is
  * advisory and a real generation re-validates against current state. */

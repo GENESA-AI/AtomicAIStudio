@@ -41,7 +41,14 @@ import {
   assignCameraPayload, cameraOpsPayload, commitCamera,
   createCameraPayload, previewCamera,
 } from "../anim/cameraBridge";
-import { listCameras } from "../../../api/client";
+import {
+  FOLLOW_TRIGGER, parseFollowIntent, planFollow,
+} from "./followAssist";
+import {
+  commitFollow, createFollowPayload, followOpsPayload,
+  previewFollow,
+} from "../anim/followBridge";
+import { listCameras, listCameraFollows } from "../../../api/client";
 
 /** AVEP-1-I5 — persistent contextual creative assistant.
  *
@@ -100,6 +107,13 @@ export function AssistantPanel() {
     useState<CommandProposal | null>(null);
   const [cameraLib, setCameraLib] = useState<
     { id: string; name: string }[]>([]);
+  /** AVEP-3-I4 — the current follow-plan step's preview + the follow
+   * library (which cameras already own a follow row — 1:1 decides
+   * create-vs-reconfigure). */
+  const [followStepProposal, setFollowStepProposal] =
+    useState<CommandProposal | null>(null);
+  const [followLib, setFollowLib] = useState<
+    { id: string; camera_id: string }[]>([]);
 
   const pid = project?.id;
   const seq = useRef(0);
@@ -137,6 +151,17 @@ export function AssistantPanel() {
     listCameras(pid)
       .then((l) => { if (live) setCameraLib(l); })
       .catch(() => { if (live) setCameraLib([]); });
+    return () => { live = false; };
+  }, [pid, open]);
+
+  /* AVEP-3-I4 — the follow library decides create-vs-reconfigure
+   * (one follow per camera). */
+  useEffect(() => {
+    if (!pid || !open) { setFollowLib([]); return; }
+    let live = true;
+    listCameraFollows(pid)
+      .then((l) => { if (live) setFollowLib(l); })
+      .catch(() => { if (live) setFollowLib([]); });
     return () => { live = false; };
   }, [pid, open]);
 
@@ -232,7 +257,7 @@ export function AssistantPanel() {
     const discarded = discardAssistantStaged();
     setParsed(null);
     patchSession({ recipeId: id, graphRequest: null, presetRequest: null,
-      spatialRequest: null, cameraRequest: null,
+      spatialRequest: null, cameraRequest: null, followRequest: null,
       note: discarded, ...(discarded ? { stagedOpsJson: null } : {}) });
   };
 
@@ -441,6 +466,104 @@ export function AssistantPanel() {
         : "camera plan cancelled — nothing was committed" });
   };
 
+  /** AVEP-3-I4 — ordered follow plan execution: create → ops commit
+   * as separate governed commands, strictly in order, each with its
+   * own preview → Apply. The follow id resolves after the create
+   * step commits (listCameraFollows by camera_id — 1:1 per camera). */
+  const followStepPayload = () => {
+    const r = session.followRequest;
+    if (!r || !clip || !detail) return null;
+    if (clip.id !== r.clipId) return null;
+    const command = r.stepCommands[r.stepIndex];
+    const folId = r.createdFollowId
+      ?? followLib.find((f) => f.camera_id === r.targetCameraId)?.id
+      ?? null;
+    if (command === "camerafollow.create") {
+      return { command: "camerafollow.create" as const,
+        payload: createFollowPayload({
+          cameraId: r.targetCameraId }) };
+    }
+    if (command === "camerafollow.ops") {
+      if (!folId) return null;
+      return { command: "camerafollow.ops" as const,
+        payload: followOpsPayload({ followId: folId,
+          ops: r.ops as Parameters<typeof followOpsPayload>[0]["ops"] }) };
+    }
+    return null;
+  };
+
+  const previewFollowStep = () => {
+    const r = session.followRequest;
+    const step = followStepPayload();
+    if (!project || !r || !step) return;
+    setError(null); setBusy(true); setFollowStepProposal(null);
+    void previewFollow(project.id, step.command, step.payload)
+      .then(setFollowStepProposal)
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const applyFollowStep = () => {
+    const r = session.followRequest;
+    const step = followStepPayload();
+    if (!project || !r || !step || !followStepProposal) return;
+    void run(() => commitFollow(project.id, step.command, step.payload)
+      .then(async () => {
+        setFollowStepProposal(null);
+        let created = r.createdFollowId;
+        if (step.command === "camerafollow.create") {
+          /* CommitResult carries no created-entity id — resolve the
+           * new follow from the library listing by camera_id (the
+           * 1:1 binding makes it unique). */
+          try {
+            const rows = await listCameraFollows(project.id);
+            const mine = rows.find(
+              (f) => f.camera_id === r.targetCameraId);
+            if (mine) {
+              created = mine.id;
+              setFollowLib(rows);
+            }
+          } catch { /* unresolved id surfaces on the next step */ }
+        }
+        patchSession({
+          followRequest: { ...r,
+            stepIndex: r.stepIndex + 1, createdFollowId: created },
+          note: r.stepIndex + 1 >= r.stepLabels.length
+            ? "follow plan complete — the follow commits DISABLED " +
+              "(inert) unless the plan carried 'enable it'"
+            : `step ${r.stepIndex + 1} committed — ` +
+              `${r.stepLabels[r.stepIndex + 1]} next` });
+      })).then((ok) => {
+        if (!ok && r.stepIndex > 0) {
+          patchSession({ note:
+            `step ${r.stepIndex + 1} failed — ${r.stepIndex} earlier ` +
+            "step(s) already committed; the plan is PARTIAL" +
+            (r.createdFollowId
+              ? ` — follow '${r.createdFollowId}' remains in the ` +
+                "library"
+              : "") +
+            "; undo per step from the workspace header or cancel " +
+            "the plan" });
+        }
+      });
+  };
+
+  const cancelFollowPlan = () => {
+    const r = session.followRequest;
+    if (!r) return;
+    setFollowStepProposal(null);
+    patchSession({ followRequest: null,
+      note: r.stepIndex > 0
+        ? `follow plan cancelled — ${r.stepIndex} of ` +
+          `${r.stepLabels.length} steps were already committed ` +
+          "(no automatic rollback)" +
+          (r.createdFollowId
+            ? `; follow '${r.createdFollowId}' remains in the library`
+            : "")
+        : "follow plan cancelled — nothing was committed" });
+  };
+
   /** AVEP-2-I4 — stage a pinned preset apply from a recommendation or
    * a resolved prompt: same previewOpsList bridge, same session
    * fingerprint, same explicit-approval requirement. */
@@ -458,7 +581,7 @@ export function AssistantPanel() {
         label: res.explain[0] ?? `preset ${preset.name}`,
         ops: res.ops as Record<string, unknown>[],
         presetId: preset.id, count: res.ops.length },
-      graphRequest: null, cameraRequest: null,
+      graphRequest: null, cameraRequest: null, followRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -536,7 +659,7 @@ export function AssistantPanel() {
      * Runs before the camera branch for exactly that reason. */
     if (PRESET_TRIGGER.test(text) && clip && detail &&
         (presetLib.length > 0 || /\bpresets?\b/i.test(text)) &&
-        !/\bcameras?\b/i.test(text)) {
+        !/\bcameras?\b/i.test(text) && !FOLLOW_TRIGGER.test(text)) {
       const pp = parsePresetIntent(text, presetLib,
         { fps: fps || 24, extent, clipLocal });
       if (!pp.preset) {
@@ -545,6 +668,44 @@ export function AssistantPanel() {
         return;
       }
       stagePresetRequest(pp.preset, pp.overrides);
+      return;
+    }
+    /* AVEP-3-I4 — prompts addressing camera follows route to the
+     * bounded follow grammar: mode/framing/fallback/axes/zoom/enable
+     * → an ORDERED governed plan (create → ops). A follow binds to
+     * the clip's resolved camera (or 'on camera NAME') and targets
+     * the selected clip. Checked before the camera grammar — 'follow
+     * … on camera NAME' names a camera but is follow intent. */
+    if (FOLLOW_TRIGGER.test(text) && clip && detail) {
+      const fi = parseFollowIntent(text);
+      const resolvedCamId = clip.camera?.camera?.id
+        ?? cameraLib[0]?.id ?? null;
+      const fPlan = planFollow(fi, {
+        existingCameras: cameraLib,
+        followedCameraIds: followLib.map((f) => f.camera_id),
+        resolvedCameraId: resolvedCamId,
+        clipId: clip.id });
+      setParsed({ recipe: null, overrides: {},
+        understood: fi.understood,
+        issues: [...fi.issues, ...fPlan.issues] });
+      if (fPlan.ok) {
+        const discarded = discardAssistantStaged();
+        setFollowStepProposal(null);
+        patchSession({
+          graphRequest: null, presetRequest: null,
+          spatialRequest: null, cameraRequest: null,
+          followRequest: {
+            label: fPlan.steps.map((s) => s.label).join(" → "),
+            ops: fPlan.ops.map((o) => ({ ...o })),
+            stepLabels: fPlan.steps.map((s) => s.label),
+            stepCommands: fPlan.steps.map((s) => s.command),
+            stepIndex: 0,
+            targetCameraId: fPlan.targetCameraId!,
+            createdFollowId: null,
+            clipId: clip.id },
+          note: discarded ?? fPlan.explain[0] ?? null,
+          ...(discarded ? { stagedOpsJson: null } : {}) });
+      }
       return;
     }
     if (CAMERA_TRIGGER.test(text) && clip && detail) {
@@ -578,7 +739,7 @@ export function AssistantPanel() {
         setCameraStepProposal(null);
         patchSession({
           graphRequest: null, presetRequest: null,
-          spatialRequest: null,
+          spatialRequest: null, followRequest: null,
           cameraRequest: {
             label: cPlan.steps.map((s) => s.label).join(" → "),
             ops: cPlan.ops.map((o) => ({ ...o })),
@@ -618,6 +779,7 @@ export function AssistantPanel() {
         setSpatialStepProposal(null);
         patchSession({
           graphRequest: null, presetRequest: null, cameraRequest: null,
+          followRequest: null,
           spatialRequest: {
             label: spPlan.steps.map((s) => s.label).join(" → "),
             geometry: spPlan.geometry as unknown as
@@ -655,6 +817,7 @@ export function AssistantPanel() {
         const discarded = discardAssistantStaged();
         const first = all[0];
         patchSession({ presetRequest: null, cameraRequest: null,
+          followRequest: null,
           graphRequest: {
             label: res.action.label,
             ops: res.action.ops as Record<string, unknown>[],
@@ -686,6 +849,7 @@ export function AssistantPanel() {
       if (!act) return;
       const discarded = discardAssistantStaged();
       patchSession({ presetRequest: null, cameraRequest: null,
+        followRequest: null,
         graphRequest: {
           label: act.label,
           ops: act.ops as Record<string, unknown>[],
@@ -714,6 +878,7 @@ export function AssistantPanel() {
       recipeId: recipe,
       overrides: overrides as Record<string, unknown>,
       graphRequest: null, presetRequest: null, cameraRequest: null,
+      followRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -1239,6 +1404,114 @@ export function AssistantPanel() {
                     enable it in the Camera panel when the framing is
                     right — an enabled camera refuses preview/export
                     until AVEP-3-I5
+                  </p>
+                )}
+              </div>
+            )}
+            {/* AVEP-3-I4 — ordered follow plan: create → ops commit
+                as separate governed commands, strictly in order, each
+                with its own preview → Apply. */}
+            {session.followRequest && (
+              <div className="mt-2 rounded border border-line/60 bg-panel/50 p-2"
+                data-testid="assistant-follow-plan">
+                <p className="text-muted">
+                  {session.followRequest.label}
+                </p>
+                <ol className="mt-1 space-y-0.5 text-muted">
+                  {session.followRequest.stepLabels.map((l, i) => (
+                    <li key={i}
+                      data-testid={`assistant-follow-step-${i}`}
+                      className={i === session.followRequest!.stepIndex
+                        ? "text-fg" : i < session.followRequest!.stepIndex
+                          ? "text-faint line-through" : "text-faint"}>
+                      {i + 1}. {l}
+                      {i < session.followRequest!.stepIndex
+                        ? " — committed" : ""}
+                    </li>
+                  ))}
+                </ol>
+                {session.followRequest.stepIndex <
+                  session.followRequest.stepLabels.length ? (
+                  <>
+                    {clip &&
+                      clip.id !== session.followRequest.clipId ? (
+                      <p className="mt-1 text-amber-300"
+                        data-testid="assistant-follow-stale">
+                        this plan was staged for clip{" "}
+                        {session.followRequest.clipId} — the selected
+                        clip changed; it is never retargeted silently.
+                        Reselect that clip to continue, or cancel.
+                      </p>
+                    ) : (
+                    <>
+                    {followStepProposal && (
+                      <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
+                        data-testid="assistant-follow-step-preview">
+                        <p className="text-amber-200">
+                          {followStepProposal.summary}
+                        </p>
+                        {(followStepProposal.warnings ?? [])
+                          .map((w, i) => (
+                            <p key={i} className="mt-0.5 text-amber-300">
+                              {w}</p>
+                          ))}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex gap-1">
+                      {followStepProposal ? (
+                        <button disabled={busy}
+                          onClick={applyFollowStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-follow-step-apply">
+                          Apply step {session.followRequest.stepIndex + 1}
+                        </button>
+                      ) : (
+                        <button disabled={busy}
+                          onClick={previewFollowStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-follow-step-preview-btn">
+                          Preview step {
+                            session.followRequest.stepIndex + 1} — {
+                            session.followRequest.stepLabels[
+                              session.followRequest.stepIndex]}
+                        </button>
+                      )}
+                      {followStepProposal && (
+                        <button disabled={busy}
+                          onClick={() => setFollowStepProposal(null)}
+                          className="rounded border border-line px-2.5 py-1 text-muted">
+                          Back
+                        </button>
+                      )}
+                    </div>
+                    </>
+                    )}
+                    <div className="mt-1 flex items-center gap-2">
+                      <button disabled={busy}
+                        onClick={cancelFollowPlan}
+                        className="rounded border border-line px-2 py-0.5
+                          text-faint hover:text-red-300
+                          disabled:opacity-40"
+                        data-testid="assistant-follow-cancel">
+                        Cancel plan
+                      </button>
+                      {session.followRequest.stepIndex > 0 && (
+                        <span className="text-faint"
+                          data-testid="assistant-follow-partial">
+                          partial —{" "}
+                          {session.followRequest.stepIndex} of{" "}
+                          {session.followRequest.stepLabels.length}{" "}
+                          steps committed
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-1 text-teal"
+                    data-testid="assistant-follow-done">
+                    plan complete — an enabled follow on an enabled
+                    camera refuses preview/export until AVEP-3-I5
+                    qualifies follow rendering
                   </p>
                 )}
               </div>

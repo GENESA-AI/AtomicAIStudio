@@ -108,6 +108,16 @@ class TimelineExportAdapter:
                         "rendering is AVEP-3-I5 scope; disable the "
                         "camera or unassign it before export")
                     break
+                # AVEP-3-I4 — same surface for a committed ENABLED
+                # camera follow bound to the resolved camera.
+                cf = ((c.get("camera") or {}).get("follow")) or {}
+                if cf.get("enabled"):
+                    errs.append(
+                        f"clip {c['clip_id']}: an enabled camera "
+                        f"follow ('{cf.get('id')}') is committed — "
+                        "follow rendering is AVEP-3-I5 scope; disable "
+                        "the follow before export")
+                    break
         if not errs and fmt == "ade-edl/2":
             try:
                 plan = tx.composite_plan(edl, {})
@@ -222,6 +232,15 @@ class TimelineExportAdapter:
                     f"('{_cb.get('id')}') is committed — camera "
                     "rendering is AVEP-3-I5 scope; disable the "
                     "camera or unassign it before export")
+            # AVEP-3-I4 — committed ENABLED camera follow refuses
+            # likewise on every render path; disabled/absent is inert.
+            _cf = ((c.get("camera") or {}).get("follow")) or {}
+            if _cf.get("enabled"):
+                raise ValueError(
+                    f"clip {c['clip_id']}: an enabled camera follow "
+                    f"('{_cf.get('id')}') is committed — follow "
+                    "rendering is AVEP-3-I5 scope; disable the "
+                    "follow before export")
         yield {"progress": 0.05, "stage": "resolving sources"}
 
         with self._sf() as s:

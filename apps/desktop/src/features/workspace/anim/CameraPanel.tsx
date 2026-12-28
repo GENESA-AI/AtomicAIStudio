@@ -34,6 +34,7 @@ import {
   framingPreset, FRAMING_PRESET_IDS, motionRecipe,
 } from "./camera/cameraPresets";
 import { CameraViewport } from "./camera/CameraViewport";
+import { FollowPanel } from "./FollowPanel";
 
 const PARAM_LABEL: Record<string, string> = {
   cx: "cx", cy: "cy", zoom: "zoom", rotation_deg: "rot°",
@@ -56,6 +57,31 @@ export function CameraBadge({ clip }: { clip: TimelineClip }) {
         : `Camera '${cam.name}' assigned (disabled — inert)`}
       className={cam.enabled ? "text-amber-300" : "text-faint"}>
       {cam.enabled ? "◉ camera·refused" : "◉ camera·off"}
+    </span>
+  );
+}
+
+/** Shared follow-status chip — Guided Edit + Professional render this
+ * so the resolved follow state is honest on every surface that reads
+ * the shared timeline model. An enabled follow on an enabled camera
+ * announces its preview/export refusal rather than implying rendered
+ * pursuit output. */
+export function FollowBadge({ clip }: { clip: TimelineClip }) {
+  const fol = clip.camera?.follow ?? null;
+  const camEnabled = clip.camera?.camera?.enabled ?? false;
+  if (!fol) return null;
+  const live = fol.enabled && camEnabled;
+  return (
+    <span
+      data-testid="follow-badge"
+      title={live
+        ? `Follow '${fol.id.slice(-6)}' enabled on an enabled camera — ` +
+          "preview and export refuse until AVEP-3-I5 qualifies " +
+          "follow rendering"
+        : `Follow bound to the resolved camera (${fol.enabled
+          ? "enabled, camera disabled — inert" : "disabled — inert"})`}
+      className={live ? "text-amber-300" : "text-faint"}>
+      {live ? "➤ follow·refused" : "➤ follow·off"}
     </span>
   );
 }
@@ -645,6 +671,12 @@ export function CameraPanel({ clip, detail, clipLocal, busy,
               {fallback ? camName(fallback.camera_id) : "—"}
             </span>
           </div>
+
+          {/* ── AVEP-3-I4 camera follow (1:1 with this camera) ── */}
+          <FollowPanel cam={cam} detail={detail}
+            tlFrame={clip.start_frames
+              + Math.max(0, Math.round(clipLocal))}
+            busy={dis} onChanged={onChanged} />
         </>
       )}
 

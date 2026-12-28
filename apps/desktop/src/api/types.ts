@@ -1887,6 +1887,59 @@ export interface CameraAssignmentRow {
   camera_id: string;
 }
 
+/** AVEP-3-I4 — one follow target: an authored clip identity
+ * (kind "clip") with weight + bounds-anchor selection. */
+export interface FollowTarget {
+  kind: "clip" | string;
+  clip_id: string;
+  weight: number;
+  /** "center" | "top" | "bottom" | "left" | "right" — the framing
+   * point inside authoritative bounds; inert for point-only targets. */
+  anchor: string;
+}
+
+/** AVEP-3-I4 — camerafollow/v1 spec document (the authoritative
+ * contract is backend/app/domain/camera_follow.py; followEval.ts is
+ * the TypeScript mirror). */
+export interface CameraFollowSpec {
+  version: number;
+  /** "locked" | "smooth" | "lead" | "lag" | "dead_zone" | "custom" */
+  mode: string;
+  targets: FollowTarget[];
+  /** Normalized framing anchor — u/v ∈ [0,1] of the frame. */
+  anchor: { u: number; v: number };
+  offset: { x: number; y: number };
+  /** "both" | "x" | "y" */
+  axes: string;
+  smoothing: { tau_seconds: number };
+  temporal: { lead_frames: number; lag_frames: number };
+  /** Normalized dead-zone dims — fractions of comp size, [0,1]. */
+  dead_zone: { w: number; h: number };
+  framing: { adaptive_zoom: boolean; margin: number;
+             min_zoom: number | null; max_zoom: number | null;
+             zoom_tau_seconds: number };
+  path: { path_id: string | null;
+          /** "project" | "offset" */
+          mode: string; offset_x: number; offset_y: number };
+  override: { enabled: boolean; dx: number; dy: number;
+              zoom_scale: number };
+  /** "hold" | "refuse" */
+  fallback: string;
+}
+
+/** AVEP-3-I4 — one camera-follow row (GET /camera-follows). Bound
+ * 1:1 to a camera; created disabled by convention. */
+export interface CameraFollowRow {
+  id: string;
+  camera_id: string;
+  contract: string;   // "camerafollow/v1"
+  enabled: boolean;
+  spec: CameraFollowSpec;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
 /** AVEP-3-I3 — resolved persisted camera state on a clip
  * (shot-scoped assignment else timeline fallback else none). */
 export interface ClipCameraState {
@@ -1895,6 +1948,10 @@ export interface ClipCameraState {
             spec: CameraSpec } | null;
   assignment: CameraAssignmentRow | null;
   source: "shot" | "timeline" | null;
+  /** AVEP-3-I4 — the follow bound to the resolved camera (inert when
+   * disabled or when the camera is disabled). */
+  follow: { id: string; enabled: boolean; spec: CameraFollowSpec;
+            revision: number } | null;
 }
 
 /** AVEP-3-I3 — active-camera resolution for one timeline frame
@@ -1911,6 +1968,35 @@ export interface ActiveCameraResolution {
              spec: CameraSpec } | null;
   evaluated?: { params: Record<string, number>;
                 path: Record<string, unknown> | null } | null;
+}
+
+/** AVEP-3-I4 — deterministic follow evaluation for one timeline
+ * frame (GET .../follow-eval?frame=N): the resolved follow document
+ * plus the canonical camerafollow/v1 result (authoring evaluation —
+ * not rendered output). */
+export interface FollowEvalResult {
+  status: "resolved" | "unavailable" | "refused";
+  /** Present on status "refused" — the actionable reason. */
+  reason?: string;
+  offset: [number, number] | null;
+  zoom: number | null;
+  look_at: [number, number] | null;
+  params: Record<string, number> | null;
+  targets: { clip_id: string; weight: number; anchor: string;
+             x: number | null; y: number | null; available: boolean;
+             reason: string | null;
+             bounds: [number, number, number, number] | null }[];
+  path: { u: number; x: number; y: number; path_id: string } | null;
+  diagnostics: { window: number; work: number; truncated: boolean;
+                 residual: number | null; notes: string[] };
+}
+
+export interface FollowEvalOut {
+  frame: number;
+  resolution: ActiveCameraResolution;
+  follow: { id: string; enabled: boolean; revision: number;
+            spec: CameraFollowSpec } | null;
+  evaluated: FollowEvalResult | null;
 }
 
 /** I3 — one staged animation operation's preview effect (resolved_anim
