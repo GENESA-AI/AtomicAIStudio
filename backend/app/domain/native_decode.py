@@ -271,6 +271,7 @@ class DecodeSession:
         self.closed = False
         self.next_expected = start
         self.decoded_count = 0
+        self.delivered = 0
         self.error: str | None = None
         self._lines: queue.Queue = queue.Queue()
         self._threads: list[threading.Thread] = []
@@ -326,10 +327,12 @@ class DecodeSession:
                 pass
 
     def read(self, n: int,
-             timeout_s: float = FRAME_READ_TIMEOUT_S) -> dict[str, Any]:
+             timeout_s: float = FRAME_READ_TIMEOUT_S,
+             cancel: threading.Event | None = None) -> dict[str, Any]:
         """Deliver the verified frame n, skipping forward over queued
         intermediates. A backward target or an exhausted walk is an
-        honest refusal — the caller re-anchors, we never substitute."""
+        honest refusal — the caller re-anchors, we never substitute.
+        A superseded read aborts inside the poll bound via `cancel`."""
         if self.closed:
             raise NativeDecodeError("session closed")
         if self.error:
@@ -341,6 +344,8 @@ class DecodeSession:
         skipped = 0
         t0 = time.monotonic()
         while True:
+            if cancel is not None and cancel.is_set():
+                raise NativeDecodeError("session read cancelled")
             try:
                 idx, chunk = self.q.get(timeout=max(
                     0.1, timeout_s - (time.monotonic() - t0)))
@@ -351,6 +356,7 @@ class DecodeSession:
             self.next_expected = idx + 1
             self.last_used = time.monotonic()
             if idx == n:
+                self.delivered += 1
                 return {"frame": idx, "rgba": chunk, "w": self.w,
                         "h": self.h, "skipped": skipped,
                         "elapsed_ms": int((time.monotonic() - t0) * 1000)}
@@ -396,6 +402,8 @@ class SessionRegistry:
         self._lock = threading.Lock()
         self._sessions: dict[str, DecodeSession] = {}
         self._reaper: threading.Thread | None = None
+        self._opened = 0
+        self._closed = 0
 
     def _reap(self) -> None:
         while True:
@@ -435,6 +443,7 @@ class SessionRegistry:
                     f"{MAX_ACTIVE_SESSIONS}-session bound")
             s = DecodeSession(path, probe, start, w, h)
             self._sessions[s.id] = s
+            self._opened += 1
             self._ensure_reaper()
         s.start()
         return s
@@ -446,6 +455,8 @@ class SessionRegistry:
     def close(self, session_id: str) -> bool:
         with self._lock:
             s = self._sessions.pop(session_id, None)
+            if s:
+                self._closed += 1
         if s:
             s.close()
             return True
@@ -457,6 +468,9 @@ class SessionRegistry:
             return {
                 "sessions": len(ss),
                 "active": sum(1 for s in ss if not s.closed),
+                "opened": self._opened,
+                "closed": self._closed,
+                "frames_delivered": sum(s.delivered for s in ss),
                 "buffered_frames": sum(s.q.qsize() for s in ss),
                 "buffered_bytes": sum(s.q.qsize() * s.frame_bytes
                                       for s in ss),

@@ -51,6 +51,7 @@ async function toResult(res: Response, want: number,
     const detail = await res.text().catch(() => res.statusText);
     throw new Error(`${res.status}: ${detail.slice(0, 240)}`);
   }
+  document.title = "NF:parse";
   const got = Number(res.headers.get("X-NF-Source-Frame"));
   if (!Number.isFinite(got)) {
     throw new Error("native delivery carried no decoded-frame identity");
@@ -61,13 +62,16 @@ async function toResult(res: Response, want: number,
   }
   const w = Number(res.headers.get("X-NF-Width"));
   const h = Number(res.headers.get("X-NF-Height"));
+  document.title = "NF:buf";
   const buf = await res.arrayBuffer();
   if (buf.byteLength !== w * h * 4) {
     throw new Error(
       `payload ${buf.byteLength}B != ${w}x${h}x4 — refusing`);
   }
+  document.title = "NF:bmp";
   const bitmap = await createImageBitmap(
     new ImageData(new Uint8ClampedArray(buf), w, h));
+  document.title = "NF:bmpdone";
   return {
     bitmap, sourceFrame: got,
     elapsedMs: Number(res.headers.get("X-NF-Elapsed-Ms") ?? 0),
@@ -174,6 +178,15 @@ export class NativeFrameSource {
   private cache = new Map<number, ImageBitmap>();
   private cacheLru: number[] = [];
   private cacheBytes = 0;
+  /* N2-C — bounded persistent decode session, promoted after two
+   * sequential deliveries. Session reads are serialized through
+   * sessChain so a superseded read still completes before the next —
+   * the server's forward-only queue ordering is never raced. */
+  private sessId: string | null = null;
+  private sessChain: Promise<unknown> = Promise.resolve();
+  private sessOpenP: Promise<void> | null = null;
+  private seqStreak = 0;
+  private lastDelivered = -1;
 
   constructor(
     readonly projectId: string,
@@ -199,9 +212,22 @@ export class NativeFrameSource {
 
   get repKind(): string { return this.rep.kind; }
 
+  /* A bitmap may still be referenced by an in-flight canvas raster
+   * op — a synchronous close() on that bitmap can wedge the WV2
+   * raster path (P6-N run: first eviction deadlocked the renderer at
+   * exactly the 48MiB bound). Ownership still transfers — the close
+   * is deferred one macrotask so pending raster work drains first. */
+  private static deferClose(b: ImageBitmap): void {
+    setTimeout(() => { try { b.close(); } catch { /* already gone */ } },
+      50);
+  }
+
   private cachePut(idx: number, bmp: ImageBitmap): void {
     const old = this.cache.get(idx);
-    if (old) { old.close(); this.cacheBytes -= old.width * old.height * 4; }
+    if (old) {
+      NativeFrameSource.deferClose(old);
+      this.cacheBytes -= old.width * old.height * 4;
+    }
     this.cache.set(idx, bmp);
     this.cacheBytes += bmp.width * bmp.height * 4;
     this.cacheLru = [idx, ...this.cacheLru.filter((k) => k !== idx)];
@@ -209,7 +235,10 @@ export class NativeFrameSource {
         || this.cacheBytes > CACHE_MAX_BYTES) {
       const k = this.cacheLru.pop()!;
       const b = this.cache.get(k);
-      if (b) { b.close(); this.cacheBytes -= b.width * b.height * 4; }
+      if (b) {
+        NativeFrameSource.deferClose(b);
+        this.cacheBytes -= b.width * b.height * 4;
+      }
       this.cache.delete(k);
     }
   }
@@ -239,28 +268,29 @@ export class NativeFrameSource {
     this.inFlight = token;
     stats.requests++;
     try {
-      const { w, h } = this.dims();
-      const res = await nativeFrame(this.projectId, {
-        timeline_id: this.timelineId,
-        timeline_revision: this.revision,
-        representation: this.rep,
-        source_frame: idx,
-        global_frame: globalFrame,
-        fps_num: this.fpsNum, fps_den: this.fpsDen,
-        width: w, height: h,
-        request_gen: gen,
-        cancel_token: token,
-      });
+      const res = await this.deliver(idx, gen, token, globalFrame);
       if (this.dead || !isCurrent(gen) || seq !== this.seq) {
-        res.bitmap.close();
+        NativeFrameSource.deferClose(res.bitmap);
         return { ok: false, verified: false, reason: "superseded" };
       }
       stats.delivered++;
       stats.bytes += res.bitmap.width * res.bitmap.height * 4;
       stats.decodeMs += res.elapsedMs;
+      document.title = `NF${this.owner}:${idx}:put`;
       this.cachePut(idx, res.bitmap);
       this.last = { draw: res.bitmap, w: res.bitmap.width,
         h: res.bitmap.height };
+      document.title = `NF${this.owner}:${idx}:ret`;
+      /* N2-C promotion — two consecutive +1 deliveries mark a
+       * sequential pattern; anchor a bounded session at the next
+       * frame so following reads stream from one decoder. */
+      this.seqStreak = this.lastDelivered === idx - 1
+        ? this.seqStreak + 1 : 0;
+      this.lastDelivered = idx;
+      if (this.seqStreak >= 2 && !this.sessId && !this.sessOpenP
+          && !this.dead) {
+        this.sessOpenP = this.openSession(idx + 1);
+      }
       return { ok: true, verified: true, drawable: this.last };
     } catch (e) {
       stats.failed++;
@@ -270,6 +300,103 @@ export class NativeFrameSource {
       if (this.inFlight === token) this.inFlight = null;
       else nativeCancel(this.projectId, token);
     }
+  }
+
+  /** Client-side delivery bound — the server's decode ceilings are
+   * authoritative but a wedged connection must still resolve as an
+   * honest failure, never a stalled request (N2-A). */
+  private static READ_BOUND_MS = 30000;
+
+  private static bounded<T>(p: Promise<T>, ms: number,
+      what: string): Promise<T> {
+    return Promise.race([p, new Promise<never>((_r, j) =>
+      setTimeout(() => j(new Error(`${what} exceeded ${ms}ms`)),
+        ms))]);
+  }
+
+  /** N2 — verified delivery by the cheapest honest path: an open
+   * session serves forward targets (skip-counted); refusal closes it
+   * and falls back to a one-shot exact decode. */
+  private async deliver(idx: number, gen: number, token: string,
+      globalFrame?: number): Promise<NativeFrameResponse> {
+    const mark = (s: string) => { document.title = `NF${this.owner}:${idx}:${s}`; };
+    mark("d");
+    if (this.sessOpenP) {
+      mark("d-open");
+      await NativeFrameSource.bounded(this.sessOpenP,
+        NativeFrameSource.READ_BOUND_MS, "session open");
+    }
+    if (this.sessId) {
+      const sid = this.sessId;
+      try {
+        mark("d-sread");
+        const r = await NativeFrameSource.bounded(
+          this.sessionRead(sid, idx, token),
+          NativeFrameSource.READ_BOUND_MS, "session read");
+        mark("d-sdone");
+        return r;
+      } catch {
+        /* backward/jump refusal or dead decoder — the session cannot
+         * serve this target; close it and fall through to one-shot. */
+        this.closeSession(sid);
+      }
+    }
+    if (this.dead) throw new Error("source disposed");
+    const { w, h } = this.dims();
+    mark("d-one");
+    return NativeFrameSource.bounded(nativeFrame(this.projectId, {
+      timeline_id: this.timelineId,
+      timeline_revision: this.revision,
+      representation: this.rep,
+      source_frame: idx,
+      global_frame: globalFrame,
+      fps_num: this.fpsNum, fps_den: this.fpsDen,
+      width: w, height: h,
+      request_gen: gen,
+      cancel_token: token,
+    }), NativeFrameSource.READ_BOUND_MS, "native decode");
+  }
+
+  private openSession(anchor: number): Promise<void> {
+    const { w, h } = this.dims();
+    return nativeSessionOpen(this.projectId, {
+      timeline_id: this.timelineId,
+      timeline_revision: this.revision,
+      representation: this.rep,
+      source_frame: anchor,
+      fps_num: this.fpsNum, fps_den: this.fpsDen,
+      width: w, height: h,
+    }).then((r) => {
+      if (this.dead) {
+        nativeSessionClose(this.projectId, r.sessionId);
+        return;
+      }
+      this.sessId = r.sessionId;
+      stats.sessions++;
+    }).catch(() => { /* sessions are an optimization — honest
+      fallback to one-shot delivery on any open failure */ })
+      .finally(() => { this.sessOpenP = null; });
+  }
+
+  /** Serialized session read — the server's forward-only queue order
+   * is preserved across superseded requests, and a cancellation
+   * identity aborts a stale read inside the poll bound. */
+  private sessionRead(sid: string, idx: number, token: string)
+      : Promise<NativeFrameResponse> {
+    const run = this.sessChain.then(() => {
+      if (this.sessId !== sid || this.dead) {
+        throw new Error("session superseded");
+      }
+      return nativeSessionFrame(this.projectId, sid, idx,
+        undefined, token);
+    });
+    this.sessChain = run.catch(() => { /* chain keeps moving */ });
+    return run;
+  }
+
+  private closeSession(sid: string | null = this.sessId): void {
+    if (sid && this.sessId === sid) this.sessId = null;
+    if (sid) nativeSessionClose(this.projectId, sid);
   }
 
   /** Segment-source frameAt — `n` is the absolute timeline frame and
@@ -329,7 +456,9 @@ export class NativeFrameSource {
     this.dead = true;
     if (this.inFlight) nativeCancel(this.projectId, this.inFlight);
     this.inFlight = null;
-    for (const b of this.cache.values()) b.close();
+    this.closeSession();
+    this.sessOpenP = null;
+    for (const b of this.cache.values()) NativeFrameSource.deferClose(b);
     this.cache.clear();
     this.cacheLru = [];
     this.cacheBytes = 0;

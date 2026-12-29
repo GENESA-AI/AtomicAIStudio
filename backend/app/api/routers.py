@@ -4276,7 +4276,8 @@ def native_session_frame(
     try:
         with nd.admitted():
             res = s.read(n, timeout_s=float(
-                body.get("timeout_s") or nd.FRAME_READ_TIMEOUT_S))
+                body.get("timeout_s") or nd.FRAME_READ_TIMEOUT_S),
+                cancel=cancel_ev)
     except nd.NativeDecodeError as e:
         raise HTTPException(422, str(e)) from None
     finally:
