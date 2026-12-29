@@ -32,7 +32,8 @@ import {
   SourceLatch, type SourceDecision,
 } from "./hybridSelect";
 import {
-  fetchCoverage, generatingFrames, planPrefetch,
+  fetchCoverage, generatingFrames, obsoleteRequests, planPrefetch,
+  type PrepStrategy,
 } from "./hybridCoverage";
 
 export type PreviewState =
@@ -294,17 +295,98 @@ export class PreviewCoordinator {
    * request before the first's generating row lands. Keys prune on
    * refreshSegments once a covering row exists to govern the plan. */
   private issuedPrefetch = new Set<string>();
+  /** Issued request key → the generating row's job id (filled from
+   * refreshSegments rows) — the obsolete-cancellation handle. */
+  private issuedJobs = new Map<string, string>();
+  /** P-6 — the active preparation strategy (adaptive default; the
+   * coverage doc's surface governs the valid set). */
+  private prepStrategy: PrepStrategy = "adaptive";
+
+  /** P-6 — switch the preparation strategy. `off` stops automatic
+   * preparation; a fresh invocation applies the new window. */
+  setPreparationStrategy(s: PrepStrategy): void {
+    if (this.prepStrategy === s) return;
+    this.prepStrategy = s;
+    if (s === "off") this.issuedPrefetch.clear();
+  }
+  get preparationStrategy(): PrepStrategy { return this.prepStrategy; }
+
+  /** P-6 — preparation status for the player surfaces: outstanding
+   * auto-request keys (+ their generating job ids where known),
+   * generating rows at the active quality, and their frame totals
+   * (read-only; the job list is the authority). */
+  preparationStatus(): {
+    strategy: PrepStrategy;
+    issued: number;
+    issuedRequests: string[];
+    issuedJobs: string[];
+    generatingRows: number;
+    generatingFrames: number;
+  } {
+    const gen = this.segments.filter((r) =>
+      r.status === "generating" && r.profile === this.effProfile());
+    return {
+      strategy: this.prepStrategy,
+      issued: new Set([...this.issuedPrefetch,
+        ...this.issuedJobs.keys()]).size,
+      issuedRequests: [...this.issuedPrefetch],
+      issuedJobs: [...this.issuedJobs.values()],
+      generatingRows: gen.length,
+      generatingFrames: gen.reduce(
+        (a, r) => a + (r.end_frame - r.start_frame), 0),
+    };
+  }
+
+  /** P-6 — direction-aware bounded prefetch. `direction` mirrors the
+   * caller's travel (+1 forward play, -1 reverse scrub, 0 paused).
+   * Before planning, issued requests that fell wholly outside the
+   * active preparation window are cancelled through the governed
+   * job-cancel path (obsolete-request cancellation — reprioritized,
+   * never left running). */
   maybePrefetch(playhead: number,
                 requestSegment: (start: number, end: number)
-                  => Promise<unknown>): void {
+                  => Promise<unknown>,
+                direction = 0): void {
     if (!this.coverage) return;
     const lim = this.coverage.limits;
+    const windowLim = {
+      lookahead: lim.prefetch_lookahead_frames,
+      // A doc predating the P-6 contract has no back margin — a 0
+      // bound degrades the paused window to the fixed-window shape,
+      // never to an unbounded one.
+      backMargin: lim.prefetch_back_margin_frames ?? 0,
+    };
+    // Obsolete-request cancellation: an issued request that no longer
+    // intersects the active window is reprioritized away — cancel its
+    // job when one is known, then drop the key so a re-entry plans
+    // fresh. The union covers requests still awaiting their first row
+    // AND requests whose generating row already landed (its job is
+    // still cancellable through the governed path).
+    const issuedKeys = new Set(
+      [...this.issuedPrefetch, ...this.issuedJobs.keys()]);
+    for (const r of obsoleteRequests(
+      [...issuedKeys].map((k) => {
+        const [s, e] = k.split("-").map(Number);
+        return { start_frame: s, end_frame: e };
+      }), playhead, direction, this.prepStrategy, windowLim)) {
+      const key = `${r.start_frame}-${r.end_frame}`;
+      const jid = this.issuedJobs.get(key);
+      if (jid) {
+        apiFetch(`/api/jobs/${jid}/cancel`, { method: "POST" })
+          .catch(() => { /* cancel refusal — job state stays honest */ });
+        this.issuedJobs.delete(key);
+      }
+      this.issuedPrefetch.delete(key);
+    }
+    if (this.prepStrategy === "off") return;
     const reqs = planPrefetch(this.hybridMode,
       this.coverage.intervals, playhead, {
         lookahead: lim.prefetch_lookahead_frames,
         maxAuto: lim.max_auto_requests,
         maxSegmentFrames: lim.max_segment_frames,
-      }, generatingFrames(this.segments, this.effProfile()));
+        backMargin: lim.prefetch_back_margin_frames ?? 0,
+      }, generatingFrames(this.segments, this.effProfile()),
+      direction, this.prepStrategy);
     for (const r of reqs) {
       const key = `${r.start_frame}-${r.end_frame}`;
       if (this.issuedPrefetch.has(key)
@@ -318,14 +400,41 @@ export class PreviewCoordinator {
     }
   }
 
+  /** P-6 — cancel every outstanding automatic preparation request
+   * (the governed cancel path per generating job; manual renders are
+   * untouched — only requests this coordinator issued). */
+  cancelPreparation(): void {
+    for (const jid of new Set(this.issuedJobs.values())) {
+      apiFetch(`/api/jobs/${jid}/cancel`, { method: "POST" })
+        .catch(() => { /* */ });
+    }
+    this.issuedPrefetch.clear();
+    this.issuedJobs.clear();
+  }
+
   /** Prune issued-prefetch keys once a real row covers the request —
-   * from then on the row's own status governs the plan. */
+   * from then on the row's own status governs the plan. A covering
+   * GENERATING row records its job id under the request key, so an
+   * obsolete-plan or explicit cancellation still reaches the governed
+   * job-cancel path even after the dedupe key prunes (P-6); once the
+   * job's row leaves 'generating' the association drops — a terminal
+   * job has nothing to cancel. */
   private pruneIssued(rows: PreviewSegment[]): void {
-    for (const key of this.issuedPrefetch) {
+    for (const key of [...this.issuedPrefetch]) {
       const [s, e] = key.split("-").map(Number);
-      if (rows.some((r) => r.profile === this.effProfile()
-          && r.start_frame <= s && r.end_frame >= e))
-        this.issuedPrefetch.delete(key);
+      const cover = rows.find((r) => r.profile === this.effProfile()
+        && r.start_frame <= s && r.end_frame >= e);
+      if (!cover) continue;
+      this.issuedPrefetch.delete(key);
+      if (cover.status === "generating" && cover.job_id) {
+        this.issuedJobs.set(key, cover.job_id);
+      }
+    }
+    for (const [key, jid] of [...this.issuedJobs]) {
+      const row = rows.find((r) => r.job_id === jid);
+      if (!row || row.status !== "generating") {
+        this.issuedJobs.delete(key);
+      }
     }
   }
 
@@ -814,6 +923,13 @@ export class PreviewCoordinator {
     return s instanceof VideoFrameSource ? s.element() : null;
   }
 
+  /** Whether a decoded drawable is cached for a clip — static sources
+   * paint from it without ever playing. */
+  hasDrawable(clipId: string): boolean {
+    const d = this.drawables.get(clipId);
+    return !!d && !!d.draw;
+  }
+
   /** Register a live drawable for a clip (transport-driven). */
   notePresented(clipId: string): void {
     const s = this.source(clipId);
@@ -832,6 +948,8 @@ export class PreviewCoordinator {
     this.segments = [];
     this.segSources.disposeAll();
     this.segDrawable = null;
+    this.issuedPrefetch.clear();
+    this.issuedJobs.clear();
     this.renderedMode = false;
     this.ctx = null; this.detail = null; this.ops = [];
     this.setState("idle");

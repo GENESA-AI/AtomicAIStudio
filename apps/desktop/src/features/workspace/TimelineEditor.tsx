@@ -107,12 +107,19 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
   const [selClipId, setSelClipId] = useState<string | null>(
     () => useApp.getState().editClipId);
   useEffect(() => {
-    useApp.getState().setEditFrame(playheadF);
+    /* Guarded publish — only write the store on genuine divergence:
+     * under a transport-driven playhead the shared value ticks every
+     * frame, and an unguarded echo can ping-pong into a nested-update
+     * loop (React's maximum-update-depth guard). */
+    if (useApp.getState().editFrame !== playheadF)
+      useApp.getState().setEditFrame(playheadF);
   }, [playheadF]);
   // P1-I12 — external writers (the preview transport) also move the
   // shared playhead; mirror it back so the ruler stays authoritative.
   const sharedFrame = useApp((s) => s.editFrame);
-  useEffect(() => { setPlayheadF(sharedFrame); }, [sharedFrame]);
+  useEffect(() => {
+    setPlayheadF((cur) => (cur === sharedFrame ? cur : sharedFrame));
+  }, [sharedFrame]);
   useEffect(() => {
     useApp.getState().selectEditClip(selClipId);
   }, [selClipId]);
@@ -605,7 +612,11 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
     if (!eng) return;
     let raf = 0;
     const tick = () => {
-      setPlayheadF(Math.max(0, Math.round(eng.positionS() * fps)));
+      /* floor — never round: the transport's frame() and the store's
+       * setEditFrame both floor the same clock, so a rounded write here
+       * would ping-pong ±1 against them on every frac≥0.5 tick (React
+       * maximum-update-depth). */
+      setPlayheadF(Math.max(0, Math.floor(eng.positionS() * fps)));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -622,7 +633,7 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
   const previewPause = () => {
     const eng = previewRef.current;
     if (eng?.state === "playing") {
-      setPlayheadF(Math.max(0, Math.round(eng.pause() * fps)));
+      setPlayheadF(Math.max(0, Math.floor(eng.pause() * fps)));
     }
   };
   const previewStop = () => {

@@ -379,7 +379,11 @@ const COV = (ivs: Record<string, unknown>[]) => ({
   limits: { max_segment_frames: 512, max_queued_jobs: 8,
     max_pending_frames: 2048, max_request_bytes: 8_388_608,
     aggregate_cap_bytes: 0, reserve_bytes: 0,
-    prefetch_lookahead_frames: 512, max_auto_requests: 2 },
+    prefetch_lookahead_frames: 512, max_auto_requests: 2,
+    prefetch_strategies: ["adaptive", "fixed", "off"],
+    default_preparation_strategy: "adaptive",
+    prefetch_back_margin_frames: 128,
+    preparation_directions: ["forward", "reverse", "paused"] },
 });
 
 describe("P-5 — hybrid coverage decisions", () => {
@@ -483,5 +487,130 @@ describe("P-5 — hybrid coverage decisions", () => {
     c.setRenderedMode(true);
     await c.refreshSegments([SEG()]);
     expect(c.segmentFor(10)?.id).toBe("seg1");
+  });
+});
+
+describe("P-6 — adaptive preparation", () => {
+  it("paused playhead prepares the bounded back margin + forward lookahead", async () => {
+    fetchCoverage.mockResolvedValue(COV([
+      IV({ start: 0, end: 96, requires_rendered: true,
+        reasons: ["spatial"], original: "ineligible", proxy: "n/a" }),
+      IV({ start: 96, end: 400, requires_rendered: true,
+        reasons: ["spatial"], original: "ineligible", proxy: "n/a" }),
+    ]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    const issued: [number, number][] = [];
+    const req = (s: number, e: number) =>
+      Promise.resolve(issued.push([s, e]));
+    c.maybePrefetch(60, req, 0);
+    // paused window [max(0,60-128), 60+512] → playhead interval first
+    // (whole interval in the back margin), then ascending.
+    expect(issued).toEqual([[0, 96], [96, 400]]);
+    const st = c.preparationStatus();
+    expect(st.issued).toBe(2);
+    expect(st.strategy).toBe("adaptive");
+    expect(st.issuedRequests).toEqual(["0-96", "96-400"]);
+    expect(st.issuedJobs).toEqual([]);
+  });
+
+  it("reverse direction plans behind the playhead; obsolete forward requests cancel through the governed job path", async () => {
+    fetchCoverage.mockResolvedValue(COV([
+      IV({ start: 0, end: 96, requires_rendered: true,
+        reasons: ["spatial"], original: "ineligible", proxy: "n/a" }),
+      IV({ start: 96, end: 500, requires_rendered: true,
+        reasons: ["spatial"], original: "ineligible", proxy: "n/a" }),
+    ]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    const issued: [number, number][] = [];
+    const req = (s: number, e: number) =>
+      Promise.resolve(issued.push([s, e]));
+    // Forward play at 300: window [300, 812] → issues [300,500].
+    c.maybePrefetch(300, req, +1);
+    expect(issued).toEqual([[300, 500]]);
+    // Its generating row lands → job association recorded, key prunes.
+    apiFetch.mockClear();
+    await c.refreshSegments([SEG({
+      start_frame: 300, end_frame: 500, status: "generating",
+      job_id: "job-1" })]);
+    // Reverse scrub to 200: window [0,200) — the issued request is
+    // wholly outside → governed cancel, key dropped.
+    c.maybePrefetch(200, req, -1);
+    expect(apiFetch).toHaveBeenCalledWith("/api/jobs/job-1/cancel",
+      { method: "POST" });
+    // Reverse plan: playhead interval [96,500) ∩ [0,200) → [96,200]
+    // sliced at the window's high end.
+    expect(issued).toContainEqual([96, 200]);
+    // the cancelled key is gone — a later paused invocation at 200
+    // does not re-cancel.
+    apiFetch.mockClear();
+    c.maybePrefetch(200, req, 0);
+    expect(apiFetch).not.toHaveBeenCalledWith("/api/jobs/job-1/cancel",
+      { method: "POST" });
+  });
+
+  it("cancelPreparation cancels issued jobs and clears state — manual renders untouched", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      requires_rendered: true, reasons: ["spatial"],
+      original: "ineligible", proxy: "n/a" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    const req = () => Promise.resolve();
+    c.maybePrefetch(10, req, +1);      // issues [10,96]
+    await c.refreshSegments([SEG({
+      start_frame: 10, end_frame: 96, status: "generating",
+      job_id: "job-c" })]);
+    expect(c.preparationStatus().issued).toBe(1);
+    expect(c.preparationStatus().issuedJobs).toEqual(["job-c"]);
+    apiFetch.mockClear();
+    c.cancelPreparation();
+    expect(apiFetch).toHaveBeenCalledWith("/api/jobs/job-c/cancel",
+      { method: "POST" });
+    const st = c.preparationStatus();
+    expect(st.issued).toBe(0);
+    expect(st.issuedRequests).toEqual([]);
+    expect(st.issuedJobs).toEqual([]);
+    expect(st.generatingRows).toBe(1);  // the ROW is honest — not erased
+    // a manual render row for the same interval has no job association
+    // here — only coordinator-issued requests are tracked.
+  });
+
+  it("strategy 'off' plans nothing; 'fixed' uses the forward-only window", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      start: 0, end: 500, requires_rendered: true,
+      reasons: ["spatial"], original: "ineligible", proxy: "n/a" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    const issued: [number, number][] = [];
+    const req = (s: number, e: number) =>
+      Promise.resolve(issued.push([s, e]));
+    c.setPreparationStrategy("off");
+    c.maybePrefetch(100, req, 0);
+    expect(issued).toEqual([]);
+    expect(c.preparationStatus().strategy).toBe("off");
+    c.setPreparationStrategy("fixed");
+    c.maybePrefetch(100, req, 0);
+    // fixed = the P-5 forward window — no back margin.
+    expect(issued).toEqual([[100, 500]]);
+  });
+
+  it("preparationStatus counts generating rows + frames at the active quality only", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({
+      requires_rendered: true, reasons: ["spatial"],
+      original: "ineligible", proxy: "n/a" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    await c.refreshSegments([
+      SEG({ id: "g1", start_frame: 0, end_frame: 48,
+        status: "generating", profile: "p720" }),
+      SEG({ id: "g2", start_frame: 48, end_frame: 96,
+        status: "generating", profile: "p540" }),   // other quality
+      SEG({ id: "g3", start_frame: 96, end_frame: 120,
+        status: "ready" }),                          // not generating
+    ]);
+    const st = c.preparationStatus();
+    expect(st.generatingRows).toBe(1);
+    expect(st.generatingFrames).toBe(48);
   });
 });

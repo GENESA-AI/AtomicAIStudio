@@ -14,6 +14,7 @@
  */
 import type { AudioPreviewEngine } from "../audioPreview";
 import type { PreviewCoordinator } from "./coordinator";
+import { VideoFrameSource } from "./frameSource";
 import { sourceMapping } from "./frameMap";
 import type { TimelineDetail } from "../../../api/types";
 
@@ -42,6 +43,7 @@ export class PreviewTransport {
    * the playhead sits inside a served interval. */
   private playingSeg: HTMLVideoElement | null = null;
   private playingSegId: string | null = null;
+  private segReqPending = false;
   private lastFrame = -1;
   private disposed = false;
 
@@ -118,6 +120,23 @@ export class PreviewTransport {
   private syncSegmentPlayback(n: number): void {
     const row = this.coord.segmentRowFor(n);
     const el = row ? this.coord.segmentEl(n) : null;
+    /* A covering segment row whose element was never decoded —
+     * segSources only materialise through requestFrame, which nothing
+     * calls during pure playback. Request once, then re-sync: the
+     * covering element is the composite — clips must not run beneath. */
+    if (row && !el) {
+      if (!this.segReqPending) {
+        this.segReqPending = true;
+        void this.coord.requestFrame(n)
+          .catch(() => { /* retried next tick */ })
+          .then(() => {
+            this.segReqPending = false;
+            if (this._state === "playing")
+              this.syncSegmentPlayback(this.frame());
+          });
+      }
+      return;
+    }
     if (el && row && this.playingSeg !== el) {
       this.stopClipVideos();
       const pos = (n - row.start_frame) * row.fps_den / row.fps_num;
@@ -145,10 +164,28 @@ export class PreviewTransport {
   }
 
   /** Start the interactive sources presenting at frame n (uncovered
-   * playback). Mirrors play()'s per-clip loop. */
+   * playback). Mirrors play()'s per-clip loop. The guard is on the
+   * CURRENT op set, not on `playing.length` — stale entries (disposed
+   * pool elements, paused elements whose play() was rejected) must not
+   * suppress the requestFrame that decodes a fresh region's ops. */
   private startClipVideos(n: number): void {
-    if (this.playing.length) return; // already running
+    // Drop pool-disposed handles (el.remove() → isConnected false).
+    this.playing = this.playing.filter((v) => v.isConnected);
+    const clipOps = this.coord.currentOps.filter(
+      (o) => o.kind === "clip");
+    const allLive = clipOps.length > 0 && clipOps.every((o) => {
+      const s = this.coord.source(o.clipId);
+      if (s instanceof VideoFrameSource) {
+        const el = s.element();
+        return !!el && !el.paused && this.playing.includes(el);
+      }
+      /* Static sources need no playing element — the cached
+       * drawable paints them. */
+      return this.coord.hasDrawable(o.clipId);
+    });
+    if (allLive) return; // every covering element already running
     void this.coord.requestFrame(n).then(() => {
+      if (this._state !== "playing") return;
       for (const op of this.coord.currentOps) {
         if (op.kind !== "clip") continue;
         const el = this.coord.videoEl(op.clipId);
