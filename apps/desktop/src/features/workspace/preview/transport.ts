@@ -14,7 +14,8 @@
  */
 import type { AudioPreviewEngine } from "../audioPreview";
 import type { PreviewCoordinator } from "./coordinator";
-import { VideoFrameSource, presentedS, trackPresented } from "./frameSource";
+import { VideoFrameSource, presentedS, trackPresented,
+  probeFramePaint } from "./frameSource";
 import { sourceMapping } from "./frameMap";
 import type { TimelineDetail } from "../../../api/types";
 
@@ -50,6 +51,14 @@ export const PREWARM_HORIZON_FRAMES = 288;
  * muted elements only; pitch is never affected. */
 const DRIFT_RATE_GAIN = 0.15;
 const RATE_MIN = 0.8, RATE_MAX = 1.3;
+/* Starved-output recovery (P6-R/F11): a hidden playing element can
+ * track the clock perfectly while presenting opaque-black output —
+ * position steering cannot recover it. Consecutive 'black' probes
+ * past BLACK_TICKS trigger a position re-write (a decode flush), at
+ * most once per BLACK_RESEEK_S. Transient black during a fresh seek
+ * resolves well inside the tick window. */
+const BLACK_TICKS = 45;       // ~750ms at rAF cadence
+const BLACK_RESEEK_S = 2.0;
 
 export interface TransportHooks {
   onSeek?: (frame: number) => void;
@@ -299,6 +308,26 @@ export class PreviewTransport {
     }
   }
 
+  /** Starved-output recovery: sustained 'black' probes while playing
+   * (run-32: element tracking the clock at 8.12→12.55s while the
+   * canvas read all-dark ~4s — decode/GPU starvation presents opaque
+   * black, invisible to position steering). A currentTime re-write
+   * flushes the pipeline; bounded by tick count + a re-seek cooldown
+   * so the seek's own transient black cannot storm. */
+  private blackRun = new WeakMap<HTMLVideoElement,
+    { n: number; last: number }>();
+  private recoverBlack(el: HTMLVideoElement, writeS: number): void {
+    const st = this.blackRun.get(el) ?? { n: 0, last: 0 };
+    st.n = probeFramePaint(el) === "black" ? st.n + 1 : 0;
+    const now = this.now();
+    if (st.n >= BLACK_TICKS && !el.seeking
+        && now - st.last > BLACK_RESEEK_S) {
+      try { el.currentTime = writeS; } catch { /* range ok */ }
+      st.last = now; st.n = 0;
+    }
+    this.blackRun.set(el, st);
+  }
+
   /** Drift correction: each playing video's mediaTime is steered to
    * the clock-mapped position plus the present lead — bounded
    * rate-nudging for ordinary drift, a direct seek only beyond the
@@ -321,6 +350,7 @@ export class PreviewTransport {
         } else {
           this.schedule(el, expect + lead);
         }
+        this.recoverBlack(el, expect + lead);
       }
       return; // the segment IS the composite — nothing else to correct
     }
@@ -351,6 +381,7 @@ export class PreviewTransport {
       } else {
         this.schedule(el, expect + lead);
       }
+      this.recoverBlack(el, expect + lead);
     }
   }
 
