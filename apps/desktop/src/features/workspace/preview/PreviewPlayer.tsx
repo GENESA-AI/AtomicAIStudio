@@ -472,6 +472,11 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
       cancelPreparation: () => coord().cancelPreparation(),
       setPrepStrategy: (s: PrepStrategy) =>
         coord().setPreparationStrategy(s),
+      /* P6-N — native-assisted decode-path selection (harness
+       * drives "off" | "prefer" | "assist"; read-back verifies). */
+      nativeMode: () => coord().nativeMode,
+      setNativeMode: (m: "off" | "prefer" | "assist") =>
+        coord().setNativeMode(m),
       /* P6-R — which element each bound drawable paints + its probe
        * history (read-only; the harness reads it at failure rows). */
       boundDrawables: () => coord().boundDrawableTestIds(),

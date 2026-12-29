@@ -1033,7 +1033,8 @@ export class ImageFrameSource {
   }
 }
 
-export type FrameSource = VideoFrameSource | ImageFrameSource;
+export type FrameSource = VideoFrameSource | ImageFrameSource
+  | import("./nativeSource").NativeFrameSource;
 
 /** Bounded LRU pool (Package H): at most `cap` live sources; evicting
  * the least-recently-used disposes element + object URL. Generic over

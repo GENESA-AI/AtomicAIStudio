@@ -1,0 +1,379 @@
+/**
+ * P6-N — native-assisted verified frame delivery (frontend half).
+ *
+ * A NativeFrameSource decodes source frames through the backend's
+ * supervised FFmpeg path (`native-frame/v1` contract) instead of an
+ * HTML video element. Frame identity is NEVER inferred: the backend
+ * echoes the decoded frame's own pts-derived source index in
+ * X-NF-Source-Frame and the source refuses any mismatch — a delivered
+ * drawable is always the verified requested frame (or an honest
+ * failure). A delivered bitmap is always drawable content — the
+ * element-path 'blank' (transparent-slot) state cannot occur; a
+ * legitimately black decoded frame reports 'black' like any painted
+ * surface, and luma alone never marks it invalid (P6-F15).
+ *
+ * Bounded: pending requests are serialized per source, superseded
+ * requests cancel their decoder through the cancel identity, and the
+ * bitmap cache is byte- and frame-capped with close() on eviction.
+ */
+import { getBackendInfo } from "../../../api/client";
+import type { Drawable, FrameResult, PaintProbe } from "./frameSource";
+
+export type NativeRep =
+  | { kind: "original"; asset_id: string; sha256?: string }
+  | { kind: "proxy"; proxy_id: string; sha256?: string }
+  | { kind: "segment"; segment_id: string; sha256?: string };
+
+export interface NativeFrameResponse {
+  bitmap: ImageBitmap;
+  /** Verified decoded source frame (backend-established identity). */
+  sourceFrame: number;
+  elapsedMs: number;
+  sessionId?: string;
+  skipped?: number;
+}
+
+async function rawFetch(path: string, body: unknown): Promise<Response> {
+  const { baseUrl, token } = await getBackendInfo();
+  return fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Atomic-Token": token,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function toResult(res: Response, want: number,
+): Promise<NativeFrameResponse> {
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`${res.status}: ${detail.slice(0, 240)}`);
+  }
+  const got = Number(res.headers.get("X-NF-Source-Frame"));
+  if (!Number.isFinite(got)) {
+    throw new Error("native delivery carried no decoded-frame identity");
+  }
+  if (got !== want) {
+    throw new Error(
+      `decoded identity mismatch: requested ${want}, got ${got}`);
+  }
+  const w = Number(res.headers.get("X-NF-Width"));
+  const h = Number(res.headers.get("X-NF-Height"));
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength !== w * h * 4) {
+    throw new Error(
+      `payload ${buf.byteLength}B != ${w}x${h}x4 — refusing`);
+  }
+  const bitmap = await createImageBitmap(
+    new ImageData(new Uint8ClampedArray(buf), w, h));
+  return {
+    bitmap, sourceFrame: got,
+    elapsedMs: Number(res.headers.get("X-NF-Elapsed-Ms") ?? 0),
+    sessionId: res.headers.get("X-NF-Session") ?? undefined,
+    skipped: Number(res.headers.get("X-NF-Skipped") ?? 0),
+  };
+}
+
+/** One-shot verified frame request (N1-B/N1-C). */
+export async function nativeFrame(
+  projectId: string, req: {
+    timeline_id: string;
+    timeline_revision: number;
+    representation: NativeRep;
+    source_frame: number;
+    global_frame?: number;
+    fps_num: number;
+    fps_den: number;
+    width: number;
+    height: number;
+    request_gen: number;
+    cancel_token?: string;
+  }): Promise<NativeFrameResponse> {
+  const res = await rawFetch(
+    `/api/projects/${projectId}/native-frame`,
+    { contract: "native-frame/v1", ...req });
+  return toResult(res, req.source_frame);
+}
+
+/** Cancellation identity — superseded decodes terminate (N1-B/N2-A). */
+export function nativeCancel(projectId: string, token: string): void {
+  void rawFetch(`/api/projects/${projectId}/native-frame/cancel`,
+    { cancel_token: token }).catch(() => { /* best effort */ });
+}
+
+/* ---- bounded persistent session client (N2/N3 path) ---- */
+
+export async function nativeSessionOpen(
+  projectId: string, req: {
+    timeline_id: string;
+    timeline_revision: number;
+    representation: NativeRep;
+    source_frame: number;
+    fps_num: number;
+    fps_den: number;
+    width: number;
+    height: number;
+  }): Promise<{ sessionId: string }> {
+  const res = await rawFetch(
+    `/api/projects/${projectId}/native-sessions`,
+    { contract: "native-frame/v1", ...req });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`${res.status}: ${detail.slice(0, 240)}`);
+  }
+  const j = await res.json();
+  return { sessionId: j.session_id };
+}
+
+export async function nativeSessionFrame(
+  projectId: string, sessionId: string, sourceFrame: number,
+  timeoutS?: number, cancelToken?: string,
+): Promise<NativeFrameResponse> {
+  const res = await rawFetch(
+    `/api/projects/${projectId}/native-sessions/${sessionId}/frame`,
+    { source_frame: sourceFrame, timeout_s: timeoutS,
+      cancel_token: cancelToken });
+  return toResult(res, sourceFrame);
+}
+
+export function nativeSessionClose(projectId: string,
+  sessionId: string): void {
+  void getBackendInfo().then(({ baseUrl, token }) =>
+    fetch(`${baseUrl}/api/projects/${projectId}/native-sessions/`
+      + sessionId, { method: "DELETE",
+        headers: { "X-Atomic-Token": token } })
+  ).catch(() => { /* best effort */ });
+}
+
+/* ---- native frame source (FrameSource contract) ---- */
+
+/** Bitmap LRU bounds — the element path's decoder cache has no such
+ * contract; native delivery declares it mechanically (§10). */
+const CACHE_MAX_FRAMES = 24;
+const CACHE_MAX_BYTES = 48 * 1024 * 1024;
+
+let nativeOwnerSeq = 0;
+/** Harness/verification counters — read via window.__p6native. */
+const stats = { requests: 0, delivered: 0, cancelled: 0,
+  failed: 0, bytes: 0, decodeMs: 0, sessions: 0 };
+if (typeof window !== "undefined") {
+  (window as unknown as { __p6native?: typeof stats }).__p6native = stats;
+}
+export const nativeStats = stats;
+
+export class NativeFrameSource {
+  readonly owner = ++nativeOwnerSeq;
+  verified = true;
+  latePresent: (() => void) | null = null;
+  private dead = false;
+  private last: Drawable | null = null;
+  private seq = 0;
+  private inFlight: string | null = null;
+  private cache = new Map<number, ImageBitmap>();
+  private cacheLru: number[] = [];
+  private cacheBytes = 0;
+
+  constructor(
+    readonly projectId: string,
+    readonly rep: NativeRep,
+    /** Canonical source dims — decode target = these, profile-capped. */
+    readonly srcW: number,
+    readonly srcH: number,
+    readonly fpsNum: number,
+    readonly fpsDen: number,
+    readonly timelineId: string,
+    readonly revision: number,
+    /** Decode height bound (profile max_h). */
+    readonly profileH: number = 1080,
+  ) {}
+
+  private dims(): { w: number; h: number } {
+    const scale = Math.min(1, this.profileH / Math.max(1, this.srcH));
+    return {
+      w: Math.max(2, Math.round(this.srcW * scale) & ~1),
+      h: Math.max(2, Math.round(this.srcH * scale) & ~1),
+    };
+  }
+
+  get repKind(): string { return this.rep.kind; }
+
+  private cachePut(idx: number, bmp: ImageBitmap): void {
+    const old = this.cache.get(idx);
+    if (old) { old.close(); this.cacheBytes -= old.width * old.height * 4; }
+    this.cache.set(idx, bmp);
+    this.cacheBytes += bmp.width * bmp.height * 4;
+    this.cacheLru = [idx, ...this.cacheLru.filter((k) => k !== idx)];
+    while (this.cacheLru.length > CACHE_MAX_FRAMES
+        || this.cacheBytes > CACHE_MAX_BYTES) {
+      const k = this.cacheLru.pop()!;
+      const b = this.cache.get(k);
+      if (b) { b.close(); this.cacheBytes -= b.width * b.height * 4; }
+      this.cache.delete(k);
+    }
+  }
+
+  private cacheGet(idx: number): ImageBitmap | null {
+    const b = this.cache.get(idx);
+    if (!b) return null;
+    this.cacheLru = [idx, ...this.cacheLru.filter((k) => k !== idx)];
+    return b;
+  }
+
+  /** Clip-source frameAt (same shape as VideoFrameSource's). */
+  async frameAt(
+    idx: number, _winLo: number, _winHi: number, gen: number,
+    isCurrent: (g: number) => boolean, globalFrame?: number,
+  ): Promise<FrameResult> {
+    if (this.dead) {
+      return { ok: false, verified: false, reason: "source disposed" };
+    }
+    const hit = this.cacheGet(idx);
+    if (hit) {
+      this.last = { draw: hit, w: hit.width, h: hit.height };
+      return { ok: true, verified: true, drawable: this.last };
+    }
+    const seq = ++this.seq;
+    const token = `nf${this.owner}-${seq}`;
+    this.inFlight = token;
+    stats.requests++;
+    try {
+      const { w, h } = this.dims();
+      const res = await nativeFrame(this.projectId, {
+        timeline_id: this.timelineId,
+        timeline_revision: this.revision,
+        representation: this.rep,
+        source_frame: idx,
+        global_frame: globalFrame,
+        fps_num: this.fpsNum, fps_den: this.fpsDen,
+        width: w, height: h,
+        request_gen: gen,
+        cancel_token: token,
+      });
+      if (this.dead || !isCurrent(gen) || seq !== this.seq) {
+        res.bitmap.close();
+        return { ok: false, verified: false, reason: "superseded" };
+      }
+      stats.delivered++;
+      stats.bytes += res.bitmap.width * res.bitmap.height * 4;
+      stats.decodeMs += res.elapsedMs;
+      this.cachePut(idx, res.bitmap);
+      this.last = { draw: res.bitmap, w: res.bitmap.width,
+        h: res.bitmap.height };
+      return { ok: true, verified: true, drawable: this.last };
+    } catch (e) {
+      stats.failed++;
+      return { ok: false, verified: false,
+        reason: (e as Error).message };
+    } finally {
+      if (this.inFlight === token) this.inFlight = null;
+      else nativeCancel(this.projectId, token);
+    }
+  }
+
+  /** Segment-source frameAt — `n` is the absolute timeline frame and
+   * `startFrame` maps it to the segment-local index (tl-frame-indexed
+   * contract: segment frame j presents global startFrame+j). */
+  async segmentFrameAt(
+    n: number, gen: number, isCurrent: (g: number) => boolean,
+    startFrame: number,
+  ): Promise<FrameResult> {
+    const j = n - startFrame;
+    if (j < 0) {
+      return { ok: false, verified: false,
+        reason: `frame ${n} precedes the segment origin` };
+    }
+    return this.frameAt(j, 0, 0, gen, isCurrent, n);
+  }
+
+  /** No DOM element — the drawable IS the presented bitmap. */
+  current(): Drawable | null { return this.last; }
+
+  /** Delivered-bitmap probe: draw the last frame into the shared
+   * scratch canvas and apply the SAME luma test as element probes —
+   * 'black' reports a legitimately dark decoded frame, never a
+   * starvation signature. 'blank' cannot occur (a delivered bitmap
+   * is opaque). */
+  paintProbe(): PaintProbe {
+    const d = this.last;
+    if (!d?.draw || d.w <= 0) return "notready";
+    try {
+      const c = document.createElement("canvas");
+      c.width = 8; c.height = 4;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return "notready";
+      ctx.drawImage(d.draw, 0, 0, 8, 4);
+      const px = ctx.getImageData(0, 0, 8, 4).data;
+      let maxLum = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        if (l > maxLum) maxLum = l;
+      }
+      return maxLum > 12 ? "painted" : "black";
+    } catch {
+      return "notready";
+    }
+  }
+
+  warm(seekS?: number): void {
+    /* Pre-decode at the warm position — bounded by the same pending
+     * and cache caps; errors are honest misses, never fatal. */
+    if (this.dead || seekS == null) return;
+    const idx = Math.max(0, Math.floor(seekS * this.fpsNum / this.fpsDen));
+    if (this.cacheGet(idx)) return;
+    void this.frameAt(idx, 0, 0, -1, () => true).catch(() => { /* */ });
+  }
+
+  dispose(): void {
+    this.dead = true;
+    if (this.inFlight) nativeCancel(this.projectId, this.inFlight);
+    this.inFlight = null;
+    for (const b of this.cache.values()) b.close();
+    this.cache.clear();
+    this.cacheLru = [];
+    this.cacheBytes = 0;
+    this.last = null;
+    this.latePresent = null;
+  }
+}
+
+/** Segment-bound adapter so the segment pool's (n, gen, isCurrent)
+ * call shape maps onto the verified native delivery — segment frame
+ * j presents absolute tl frame startFrame+j (same tl-frame-indexed
+ * contract as SegmentFrameSource). */
+export class NativeSegmentFrameSource {
+  readonly owner: number;
+  private inner: NativeFrameSource;
+  latePresent: (() => void) | null = null;
+
+  constructor(
+    projectId: string, timelineId: string, segmentId: string,
+    sha256: string | null, readonly startFrame: number,
+    fpsNum: number, fpsDen: number, srcW: number, srcH: number,
+    revision: number, profileH = 1080,
+  ) {
+    this.inner = new NativeFrameSource(projectId,
+      { kind: "segment", segment_id: segmentId,
+        sha256: sha256 ?? undefined },
+      srcW, srcH, fpsNum, fpsDen, timelineId, revision, profileH);
+    this.owner = this.inner.owner;
+  }
+
+  get verified(): boolean { return this.inner.verified; }
+  set verified(v: boolean) { this.inner.verified = v; }
+
+  frameAt(n: number, gen: number,
+    isCurrent: (g: number) => boolean): Promise<FrameResult> {
+    return this.inner.segmentFrameAt(n, gen, isCurrent, this.startFrame);
+  }
+
+  current(): Drawable | null { return this.inner.current(); }
+  paintProbe(): PaintProbe { return this.inner.paintProbe(); }
+  element(): null { return null; }
+  warm(): void { /* sessions prewarm on demand — no-op */ }
+  dispose(): void {
+    this.inner.dispose();
+    this.latePresent = null;
+  }
+}

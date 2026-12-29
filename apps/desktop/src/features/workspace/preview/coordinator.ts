@@ -26,6 +26,9 @@ import {
   VideoFrameSource, rvfcSupported,
   type Drawable, type FrameResult, type FrameSource,
 } from "./frameSource";
+import {
+  NativeFrameSource, NativeSegmentFrameSource,
+} from "./nativeSource";
 import { fitDims, programEnd, sourceMapping } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
 import {
@@ -98,7 +101,8 @@ export class PreviewCoordinator {
   /** Bounded pool keyed on segment row id (at most 4 live segment
    * elements — larger than a playhead's adjacent-coverage working
    * set; eviction disposes element + object URL). */
-  private segSources = new SourcePool<SegmentFrameSource>(
+  private segSources = new SourcePool<SegmentFrameSource
+      | NativeSegmentFrameSource>(
     4, (id) => this.makeSegSource(id));
   /** Presented drawable of the segment currently painting, if any. */
   private segDrawable: Drawable | null = null;
@@ -137,6 +141,15 @@ export class PreviewCoordinator {
   private diagnostics: string[] = [];
   private disposed = false;
   private verifiedMode = true; // flips if any video lacks rVFC verify
+  /* P6-N — native-assisted verified frame delivery: "off" keeps the
+   * element runtime only; "prefer" decodes clip + segment sources
+   * through the supervised FFmpeg path; "assist" keeps elements
+   * primary but escalates a per-clip source to native delivery when
+   * its element fails or its bitmap never lands (the F11/starvation
+   * class) — escalation is sticky per source, never a hidden global
+   * switch. */
+  nativeMode: "off" | "prefer" | "assist" = "off";
+  private srcSha = new Map<string, string>();
 
   constructor(private hooks: CoordinatorHooks = {}) {}
 
@@ -185,13 +198,61 @@ export class PreviewCoordinator {
     // under a proxy-capable hybrid mode); frame indices/windows are
     // identical by contract.
     const px = this.proxyFor(c.source_asset_id);
+    if (this.nativeMode === "prefer") {
+      const nat = this.makeNative(clipId, px?.id ?? null);
+      if (nat) return nat;
+    }
     return new VideoFrameSource(this.projectId, c.source_asset_id,
       c.src_fps_num, c.src_fps_den, px?.id ?? null);
   }
 
-  private makeSegSource(rowId: string): SegmentFrameSource {
+  /** P6-N — a verified-delivery source for a clip's video asset
+   * under the current decode tier; null when canonical source dims
+   * are unknown (native delivery needs exact output geometry). */
+  private makeNative(clipId: string,
+    proxyId: string | null): NativeFrameSource | null {
+    const c = this.detail!.clips.find((x) => x.id === clipId);
+    const geo = c ? this.srcDims.get(clipId) : null;
+    if (!c || !geo) return null;
+    const profH = { p540: 540, p720: 720, p1080: 1080 }[
+      this.effProfile()] ?? 1080;
+    const pxRow = proxyId
+      ? this.proxies.find((p) => p.id === proxyId) : null;
+    return new NativeFrameSource(this.projectId,
+      pxRow
+        ? { kind: "proxy", proxy_id: pxRow.id,
+            sha256: pxRow.proxy_sha256 ?? undefined }
+        : { kind: "original", asset_id: c.source_asset_id,
+            sha256: this.srcSha.get(clipId) },
+      geo.w, geo.h, c.src_fps_num, c.src_fps_den,
+      this.detail!.id, this.boundRevision, profH);
+  }
+
+  /** P6-N — switch the decode-path mode. Pool contents are disposed
+   * so a parked element never presents under native preference and
+   * vice versa; callers re-request the current frame. */
+  setNativeMode(mode: "off" | "prefer" | "assist"): void {
+    if (this.nativeMode === mode) return;
+    this.nativeMode = mode;
+    this.gen++;
+    this.pool.disposeAll();
+    this.drawables.clear();
+    this.segSources.disposeAll();
+    this.segDrawable = null;
+  }
+
+  private makeSegSource(rowId: string): SegmentFrameSource
+      | NativeSegmentFrameSource {
     const row = this.segments.find((r) => r.id === rowId);
     if (!row) throw new Error(`segment row ${rowId} is no longer listed`);
+    if (this.nativeMode === "prefer") {
+      return new NativeSegmentFrameSource(
+        this.projectId, row.timeline_id, row.id,
+        row.segment_sha256, row.start_frame, row.fps_num, row.fps_den,
+        row.width ?? this.canvas.w, row.height ?? this.canvas.h,
+        this.boundRevision,
+        { p540: 540, p720: 720, p1080: 1080 }[row.profile] ?? 1080);
+    }
     return new SegmentFrameSource(
       this.projectId, row.timeline_id, row.id,
       row.start_frame, row.fps_num, row.fps_den);
@@ -612,7 +673,8 @@ export class PreviewCoordinator {
     return [...this.drawables].map(([clipId, d]) => [
       clipId,
       d?.draw instanceof HTMLVideoElement
-        ? d.draw.getAttribute("data-testid") : null,
+        ? d.draw.getAttribute("data-testid")
+        : d?.draw instanceof ImageBitmap ? "native-bitmap" : null,
     ]);
   }
 
@@ -633,9 +695,11 @@ export class PreviewCoordinator {
    * recreated — never presented under the wrong representation. */
   private srcFor(clipId: string): FrameSource {
     const s = this.pool.peek(clipId);
-    if (s instanceof VideoFrameSource && s.rep !== this.compositeSource) {
-      this.pool.remove(clipId);
-    }
+    const wrongTier = (s instanceof VideoFrameSource
+        && s.rep !== this.compositeSource)
+      || (s instanceof NativeFrameSource
+        && s.repKind !== this.compositeSource);
+    if (wrongTier) this.pool.remove(clipId);
     return this.pool.get(clipId);
   }
 
@@ -763,9 +827,12 @@ export class PreviewCoordinator {
         this.assetsMeta[a.id] = { name: a.name, kind: a.kind };
       }
       this.srcDims.clear();
+      this.srcSha.clear();
       for (const c of detail.clips) {
-        const p = (assets[c.source_asset_id]?.media_json?.probe
-          ?? {}) as { width?: number; height?: number };
+        const a = assets[c.source_asset_id];
+        if (a?.sha256) this.srcSha.set(c.id, a.sha256);
+        const p = (a?.media_json?.probe ?? {}) as
+          { width?: number; height?: number };
         if (p.width && p.height) {
           this.srcDims.set(c.id, { w: p.width, h: p.height });
         }
@@ -932,13 +999,41 @@ export class PreviewCoordinator {
       };
       let res: FrameResult;
       try {
-        res = await src.frameAt(
-          op.frameIdx, op.winLo, op.winHi, g, this.isCurrent);
+        res = src instanceof NativeFrameSource
+          ? await src.frameAt(
+              op.frameIdx, op.winLo, op.winHi, g, this.isCurrent, n)
+          : await src.frameAt(
+              op.frameIdx, op.winLo, op.winHi, g, this.isCurrent);
       } catch (e) {
         // e.g. a selected proxy's blob vanished server-side after the
         // row was listed — honest decode failure, never silent.
         res = { ok: false, verified: false,
           reason: (e as Error).message };
+      }
+      /* P6-N assist — an element that failed outright OR verified yet
+       * still delivers a TRANSPARENT bitmap (the F11/starved-slot
+       * signature) escalates to verified native delivery for this
+       * clip, sticky in the pool. 'black' alone never escalates — an
+       * opaque dark frame can be legitimate content (P6-F15); the
+       * native path resolves the ambiguity by actually delivering. */
+      if (this.nativeMode === "assist"
+          && src instanceof VideoFrameSource
+          && this.admission?.byClip[op.clipId]?.mode !== "image"
+          && (!res.ok || (res.verified && src.paintProbe() === "blank"))) {
+        const nat = this.makeNative(op.clipId,
+          this.proxyFor(
+            this.detail!.clips.find((x) => x.id === op.clipId)!
+              .source_asset_id)?.id ?? null);
+        if (nat) {
+          this.pool.put(op.clipId, nat);
+          try {
+            res = await nat.frameAt(
+              op.frameIdx, op.winLo, op.winHi, g, this.isCurrent, n);
+          } catch (e) {
+            res = { ok: false, verified: false,
+              reason: (e as Error).message };
+          }
+        }
       }
       if (!this.isCurrent(g)) return null;
       if (!res.ok) {
@@ -1232,8 +1327,11 @@ export class PreviewCoordinator {
    * presented. */
   source(clipId: string): FrameSource | undefined {
     const s = this.pool.peek(clipId);
-    return s instanceof VideoFrameSource
-        && s.rep !== this.compositeSource ? undefined : s;
+    if (s instanceof VideoFrameSource
+        && s.rep !== this.compositeSource) return undefined;
+    if (s instanceof NativeFrameSource
+        && s.repKind !== this.compositeSource) return undefined;
+    return s;
   }
 
   /** Present the video element of a clip for playback (no seek). */
@@ -1263,6 +1361,7 @@ export class PreviewCoordinator {
     this.pool.disposeAll();
     this.drawables.clear();
     this.srcDims.clear();
+    this.srcSha.clear();
     this.proxies = [];
     this.segments = [];
     this.segSources.disposeAll();
