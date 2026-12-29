@@ -281,11 +281,14 @@ export class NativeFrameSource {
       this.last = { draw: res.bitmap, w: res.bitmap.width,
         h: res.bitmap.height };
       document.title = `NF${this.owner}:${idx}:ret`;
-      /* N2-C promotion — two consecutive +1 deliveries mark a
-       * sequential pattern; anchor a bounded session at the next
-       * frame so following reads stream from one decoder. */
-      this.seqStreak = this.lastDelivered === idx - 1
-        ? this.seqStreak + 1 : 0;
+      /* N2-C/N3 promotion — consecutive FORWARD deliveries within a
+       * small horizon mark a sequential pattern: playback ticks hold
+       * while a one-shot decode is in flight (~6-7 frames), so
+       * presented targets advance +1..+8 — still sequential. Once
+       * promoted, ~30ms session reads collapse the gap back to +1.
+       * Backward or distant reads reset it. */
+      const fwd = idx - this.lastDelivered;
+      this.seqStreak = fwd >= 1 && fwd <= 8 ? this.seqStreak + 1 : 0;
       this.lastDelivered = idx;
       if (this.seqStreak >= 2 && !this.sessId && !this.sessOpenP
           && !this.dead) {

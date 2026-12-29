@@ -1214,7 +1214,12 @@ export class PreviewCoordinator {
         nativeStats.heldTicks++;   // clock advanced past an in-flight
       } else {                     // decode — an honest held frame
         this.nativePlayPending = true;
-        void this.requestFrame(n)
+        /* Clock-lead: the delivery pipeline (session read + bitmap
+         * bind + paint) costs about one frame — request the frame the
+         * clock will HAVE at present so the painted identity lands
+         * inside the ±1 window instead of trailing it. */
+        const lead = n + 1 < this.programEndFrames ? n + 1 : n;
+        void this.requestFrame(lead)
           .finally(() => { this.nativePlayPending = false; });
       }
     }
