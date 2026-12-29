@@ -229,4 +229,57 @@ describe("bounded prewarm (E2-D)", () => {
       expect(pool.peek("a")).toBeUndefined();
       expect(disposed).toEqual(["a"]);
     });
+
+  it("SourcePool.put disposes an un-stored source — an orphan's "
+    + "prepare() must never park a zombie element", () => {
+      const disposed: string[] = [];
+      const mk = (id: string) =>
+        ({ dispose: () => disposed.push(id) });
+      const pool = new SourcePool(2, mk);
+      pool.get("a");
+      const s = mk("dup");
+      pool.put("a", s);                  // 'a' already pooled → drop
+      expect(pool.peek("a")).not.toBe(s);
+      expect(disposed).toEqual(["dup"]);
+    });
+});
+
+/* P-6-E2 regression — dispose() racing an in-flight prepare() must
+ * not leave a live element behind: the zombie shares the clip's
+ * testid, keeps decoding, and any drawable bound to it paints a
+ * frozen frame while the replacement element plays (the held-idx-0
+ * spans the WV2 harness measured). */
+describe("dispose-during-prepare (E2)", () => {
+  it("VideoFrameSource: a mid-prepare dispose aborts materialization",
+    async () => {
+      const before = document.querySelectorAll("video").length;
+      const src = new VideoFrameSource("p1", "a-zomb", 24, 1);
+      const p = src.prepare();
+      src.dispose();                      // fetch await still pending
+      await expect(p).rejects.toThrow(/disposed/);
+      expect(src.element()).toBeNull();
+      expect(document.querySelectorAll("video").length).toBe(before);
+      await expect(src.prepare()).rejects.toThrow(/disposed/);
+    });
+
+  it("SegmentFrameSource: identical zombie-free contract",
+    async () => {
+      const before = document.querySelectorAll("video").length;
+      const src = new SegmentFrameSource(
+        "p1", "tl1", "seg-zomb", 200, 24, 1);
+      const p = src.prepare();
+      src.dispose();
+      await expect(p).rejects.toThrow(/disposed/);
+      expect(src.element()).toBeNull();
+      expect(document.querySelectorAll("video").length).toBe(before);
+    });
+
+  it("warm() on a disposed source is a no-op", async () => {
+    const before = document.querySelectorAll("video").length;
+    const src = new VideoFrameSource("p1", "a-zomb2", 24, 1);
+    src.dispose();
+    src.warm(2.0);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelectorAll("video").length).toBe(before);
+  });
 });

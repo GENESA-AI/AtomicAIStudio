@@ -78,13 +78,27 @@ export class VideoFrameSource {
     return this.proxyId ? "proxy" : "original";
   }
 
+  /** Set by dispose() — a prepare() still in flight must not finish
+   * materializing an element nobody will ever dispose: the zombie
+   * stays in the DOM decoding (same testid as the replacement), and
+   * any drawable bound to it paints a frozen frame while the live
+   * clone plays. */
+  private dead = false;
+
   /** Load bytes + metadata once. */
   prepare(): Promise<void> {
     if (this.readyP) return this.readyP;
+    if (this.dead) {
+      return Promise.reject(new Error("source disposed"));
+    }
     this.readyP = (async () => {
       const url = this.proxyId
         ? await fetchProxyObjectUrl(this.projectId, this.proxyId)
         : await fetchAssetObjectUrl(this.projectId, this.assetId);
+      if (this.dead) {
+        try { URL.revokeObjectURL(url); } catch { /* best effort */ }
+        throw new Error("source disposed during prepare");
+      }
       this.url = url;
       const el = document.createElement("video") as VFCVideo;
       el.muted = true;
@@ -116,6 +130,12 @@ export class VideoFrameSource {
           rej(new Error(`media error ${el.error?.code ?? "?"}`));
         };
       });
+      if (this.dead) {
+        /* Dispose() ran while metadata was in flight — it already
+         * detached the element; make the outcome honest. */
+        this.el = null;
+        throw new Error("source disposed during prepare");
+      }
     })();
     return this.readyP;
   }
@@ -151,7 +171,7 @@ export class VideoFrameSource {
     el: VFCVideo, idx: number, winLo: number, winHi: number,
     gen: number, isCurrent: (g: number) => boolean,
   ): Promise<FrameResult> {
-    if (this.el !== el || !isCurrent(gen)) {
+    if (this.dead || this.el !== el || !isCurrent(gen)) {
       return { ok: false, verified: false, reason: "superseded" };
     }
     const target = (idx + 0.5) * this.fpsDen / this.fpsNum;
@@ -241,19 +261,21 @@ export class VideoFrameSource {
    * cheap (only a materially different target re-warms). */
   private warmedTo = Number.NaN;
   warm(targetS: number): void {
+    if (this.dead) return;
     if (Number.isFinite(this.warmedTo)
         && Math.abs(this.warmedTo - targetS) < 0.5) return;
     this.warmedTo = targetS;
     const seq = this.lastSeek;
     void this.prepare().then(() => {
       const el = this.el;
-      if (!el) return;
+      if (!el || this.dead) return;
       this.seekTail = this.seekTail.then(() => {
         /* Skip when a verified seek or a newer warm superseded this
          * queued position while prepare() was in flight — otherwise
          * a late-arriving warm could pull the element back to the
          * entry frame mid-playback. */
-        if (this.warmedTo !== targetS || this.lastSeek !== seq) return;
+        if (this.dead || this.warmedTo !== targetS
+            || this.lastSeek !== seq) return;
         try { el.currentTime = targetS; } catch { /* range ok */ }
       });
     }).catch(() => { this.warmedTo = Number.NaN; });
@@ -263,6 +285,7 @@ export class VideoFrameSource {
   element(): VFCVideo | null { return this.el; }
 
   dispose(): void {
+    this.dead = true;
     const el = this.el;
     this.el = null;
     this.readyP = null;
@@ -291,6 +314,9 @@ export class SegmentFrameSource {
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
   private lastSeek = 0;
+  /** Same dispose-during-prepare guard as VideoFrameSource — a late
+   * finish must not append a zombie element sharing the testid. */
+  private dead = false;
   verified = false;
   /** Same late-landing repaint hook as `VideoFrameSource`. */
   latePresent: (() => void) | null = null;
@@ -307,9 +333,17 @@ export class SegmentFrameSource {
 
   prepare(): Promise<void> {
     if (this.readyP) return this.readyP;
+    if (this.dead) {
+      return Promise.reject(new Error("source disposed"));
+    }
     this.readyP = (async () => {
-      this.url = await fetchSegmentObjectUrl(
+      const url = await fetchSegmentObjectUrl(
         this.projectId, this.timelineId, this.segmentId);
+      if (this.dead) {
+        try { URL.revokeObjectURL(url); } catch { /* best effort */ }
+        throw new Error("source disposed during prepare");
+      }
+      this.url = url;
       const el = document.createElement("video") as VFCVideo;
       el.muted = true;
       el.playsInline = true;
@@ -322,7 +356,7 @@ export class SegmentFrameSource {
       el.setAttribute("aria-hidden", "true");
       el.setAttribute("data-testid",
         `p4-seg-${this.segmentId.slice(-6)}`);
-      el.src = this.url;
+      el.src = url;
       document.body.appendChild(el);
       this.el = el;
       await new Promise<void>((res, rej) => {
@@ -334,6 +368,10 @@ export class SegmentFrameSource {
           rej(new Error(`media error ${el.error?.code ?? "?"}`));
         };
       });
+      if (this.dead) {
+        this.el = null;
+        throw new Error("source disposed during prepare");
+      }
     })();
     return this.readyP;
   }
@@ -364,7 +402,7 @@ export class SegmentFrameSource {
     el: VFCVideo, n: number, gen: number,
     isCurrent: (g: number) => boolean,
   ): Promise<FrameResult> {
-    if (this.el !== el || !isCurrent(gen)) {
+    if (this.dead || this.el !== el || !isCurrent(gen)) {
       return { ok: false, verified: false, reason: "superseded" };
     }
     // Segment-local index — global tl frame minus the segment origin.
@@ -446,18 +484,18 @@ export class SegmentFrameSource {
    * boundary's first verified frame isn't a cold decode. */
   private warmed = false;
   warm(): void {
-    if (this.warmed) return;
+    if (this.warmed || this.dead) return;
     this.warmed = true;
     const t = 0.5 * this.fpsDen / this.fpsNum;
     const seq = this.lastSeek;
     void this.prepare().then(() => {
       const el = this.el;
-      if (!el) return;
+      if (!el || this.dead) return;
       this.seekTail = this.seekTail.then(() => {
         /* Skip if a verified seek superseded the warm while
          * prepare() was in flight — a late warm must not pull the
          * element back to the segment start mid-playback. */
-        if (this.lastSeek !== seq) return;
+        if (this.dead || this.lastSeek !== seq) return;
         try { el.currentTime = t; } catch { /* range ok */ }
       });
     }).catch(() => { this.warmed = false; });
@@ -466,6 +504,7 @@ export class SegmentFrameSource {
   element(): VFCVideo | null { return this.el; }
 
   dispose(): void {
+    this.dead = true;
     const el = this.el;
     this.el = null;
     this.readyP = null;
@@ -485,6 +524,8 @@ export class ImageFrameSource {
   private img: HTMLImageElement | null = null;
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
+  /** Same dispose-during-prepare guard as the video sources. */
+  private dead = false;
   /** Images never seek — declared so the pool's union type carries
    * the late-present contract uniformly; never invoked. */
   latePresent: (() => void) | null = null;
@@ -495,8 +536,15 @@ export class ImageFrameSource {
 
   prepare(): Promise<void> {
     if (this.readyP) return this.readyP;
+    if (this.dead) {
+      return Promise.reject(new Error("source disposed"));
+    }
     this.readyP = (async () => {
       const url = await fetchAssetObjectUrl(this.projectId, this.assetId);
+      if (this.dead) {
+        try { URL.revokeObjectURL(url); } catch { /* best effort */ }
+        throw new Error("source disposed during prepare");
+      }
       this.url = url;
       const img = new Image();
       img.src = url;
@@ -506,6 +554,10 @@ export class ImageFrameSource {
         img.onload = () => res();
         img.onerror = () => rej(new Error("image decode failed"));
       });
+      if (this.dead) {
+        this.img = null;
+        throw new Error("source disposed during prepare");
+      }
     })();
     return this.readyP;
   }
@@ -528,7 +580,10 @@ export class ImageFrameSource {
   }
 
   /** Prewarm = the same bounded fetch+decode; images never seek. */
-  warm(): void { void this.prepare().catch(() => { /* retry later */ }); }
+  warm(): void {
+    if (this.dead) return;
+    void this.prepare().catch(() => { /* retry later */ });
+  }
 
   current(): Drawable | null {
     const img = this.img;
@@ -537,6 +592,7 @@ export class ImageFrameSource {
   }
 
   dispose(): void {
+    this.dead = true;
     this.img = null; this.readyP = null;
     if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
   }
@@ -577,9 +633,13 @@ export class SourcePool<T extends { dispose(): void } = FrameSource> {
 
   /** Insert an externally built source (bounded prewarm — the
    * factory only knows the CURRENT decode tier; a look-ahead source
-   * for the next tier is built by the caller). Same cap eviction. */
+   * for the next tier is built by the caller). Same cap eviction.
+   * Ownership transfers on the call: an un-stored source is disposed
+   * here — an orphan's prepare() would otherwise leave a live
+   * element parked in the DOM forever. */
   put(clipId: string, s: T): void {
-    if (!this.sources.has(clipId)) this.sources.set(clipId, s);
+    if (this.sources.has(clipId)) { s.dispose(); return; }
+    this.sources.set(clipId, s);
     this.lru = [clipId, ...this.lru.filter((k) => k !== clipId)];
     while (this.lru.length > this.cap) {
       const evict = this.lru.pop()!;

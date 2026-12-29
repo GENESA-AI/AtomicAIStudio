@@ -518,6 +518,18 @@ export class PreviewCoordinator {
     return this.decodeProf;
   }
 
+  /** A drawable whose video element was detached (its source disposed
+   * after the drawable was captured) can only ever paint the stale
+   * last-presented frame — treat it as absent so the paint path drops
+   * it instead of freezing the canvas on a dead element. Image
+   * drawables are never DOM-attached — the check is video-only. */
+  private liveDrawable(d: Drawable | null | undefined): Drawable | null {
+    if (d?.draw instanceof HTMLVideoElement && !d.draw.isConnected) {
+      return null;
+    }
+    return d ?? null;
+  }
+
   /** A pooled source for the CURRENT decode tier: a same-tier
    * parked source restores warm; a wrong-tier source is dropped and
    * recreated — never presented under the wrong representation. */
@@ -792,7 +804,8 @@ export class PreviewCoordinator {
         const c = this.ctx;
         if (!c || !this.isCurrent(g) || !this.ops.length) return;
         drawPlan(c, this.ops,
-          (o) => this.drawables.get(o.clipId) ?? null, this.canvas);
+          (o) => this.liveDrawable(this.drawables.get(o.clipId)),
+          this.canvas);
       };
       let res: FrameResult;
       try {
@@ -834,7 +847,8 @@ export class PreviewCoordinator {
     });
     this.ops = finalOps;
     drawPlan(ctx, finalOps,
-      (op) => this.drawables.get(op.clipId) ?? null, this.canvas);
+      (op) => this.liveDrawable(this.drawables.get(op.clipId)),
+      this.canvas);
     this.hooks.onPresented?.(n);
     return n;
   }
@@ -906,7 +920,8 @@ export class PreviewCoordinator {
     });
     this.ops = finalOps;
     const r = drawPlan(ctx, finalOps,
-      (op) => this.drawables.get(op.clipId) ?? null, this.canvas);
+      (op) => this.liveDrawable(this.drawables.get(op.clipId)),
+      this.canvas);
     this.hooks.onPresented?.(n);
     return r.pending.length ? null : n;
   }
@@ -1013,7 +1028,8 @@ export class PreviewCoordinator {
     ctx.save();
     ctx.globalAlpha = 1; ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, this.canvas.w, this.canvas.h);
-    if (d?.draw) {
+    if (d?.draw
+        && !(d.draw instanceof HTMLVideoElement && !d.draw.isConnected)) {
       try {
         const [fw, fh] = fitDims(d.w, d.h, this.canvas.w, this.canvas.h);
         ctx.drawImage(d.draw, 0, 0, d.w, d.h,
