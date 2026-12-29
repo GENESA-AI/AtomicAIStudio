@@ -161,7 +161,8 @@ const CACHE_MAX_BYTES = 48 * 1024 * 1024;
 let nativeOwnerSeq = 0;
 /** Harness/verification counters — read via window.__p6native. */
 const stats = { requests: 0, delivered: 0, cancelled: 0,
-  failed: 0, bytes: 0, decodeMs: 0, sessions: 0, heldTicks: 0 };
+  failed: 0, bytes: 0, decodeMs: 0, sessions: 0, heldTicks: 0,
+  cacheFrames: 0, cacheBytes: 0 };
 if (typeof window !== "undefined") {
   (window as unknown as { __p6native?: typeof stats }).__p6native = stats;
 }
@@ -226,10 +227,14 @@ export class NativeFrameSource {
     const old = this.cache.get(idx);
     if (old) {
       NativeFrameSource.deferClose(old);
-      this.cacheBytes -= old.width * old.height * 4;
+      const bytes = old.width * old.height * 4;
+      this.cacheBytes -= bytes;
+      stats.cacheBytes -= bytes; stats.cacheFrames--;
     }
     this.cache.set(idx, bmp);
     this.cacheBytes += bmp.width * bmp.height * 4;
+    stats.cacheBytes += bmp.width * bmp.height * 4;
+    stats.cacheFrames++;
     this.cacheLru = [idx, ...this.cacheLru.filter((k) => k !== idx)];
     while (this.cacheLru.length > CACHE_MAX_FRAMES
         || this.cacheBytes > CACHE_MAX_BYTES) {
@@ -237,7 +242,9 @@ export class NativeFrameSource {
       const b = this.cache.get(k);
       if (b) {
         NativeFrameSource.deferClose(b);
-        this.cacheBytes -= b.width * b.height * 4;
+        const bytes = b.width * b.height * 4;
+        this.cacheBytes -= bytes;
+        stats.cacheBytes -= bytes; stats.cacheFrames--;
       }
       this.cache.delete(k);
     }
@@ -475,6 +482,8 @@ export class NativeFrameSource {
     this.closeSession();
     this.sessOpenP = null;
     for (const b of this.cache.values()) NativeFrameSource.deferClose(b);
+    stats.cacheFrames -= this.cache.size;
+    stats.cacheBytes -= this.cacheBytes;
     this.cache.clear();
     this.cacheLru = [];
     this.cacheBytes = 0;
