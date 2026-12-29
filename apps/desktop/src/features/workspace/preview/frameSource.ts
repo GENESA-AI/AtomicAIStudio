@@ -163,6 +163,42 @@ export const rvfcSupported = (): boolean =>
   && typeof (HTMLVideoElement.prototype as VFCVideo)
     .requestVideoFrameCallback === "function";
 
+/* R2 — rVFC-presented media-time bookkeeping. The bitmap drawImage
+ * reads trails currentTime by a VARIABLE pipeline depth (measured
+ * ~0.2 frames on one element, ~1.9 on another across runs 27-29):
+ * steering position alone leaves that depth as an uncorrected
+ * identity error — a fixed lead cannot centre the accepted window
+ * for both. The transport closes the loop on the presented mediaTime
+ * itself (the same frame identity the canvas reads), falling back
+ * to position+lead only until the first fresh sample exists. */
+const presentedMap = new WeakMap<HTMLVideoElement,
+  { t: number | null; at: number }>();
+
+/** Arm a self-renewing rVFC chain on the element (idempotent). */
+export function trackPresented(el: HTMLVideoElement): void {
+  if (presentedMap.has(el)) return;
+  const v = el as VFCVideo;
+  if (typeof v.requestVideoFrameCallback !== "function") return;
+  const s = { t: null as number | null, at: 0 };
+  presentedMap.set(el, s);
+  const arm = () => {
+    v.requestVideoFrameCallback!((_n, md) => {
+      s.t = md.mediaTime ?? null;
+      s.at = performance.now();
+      arm();
+    });
+  };
+  arm();
+}
+
+/** Last presented mediaTime + wall-clock stamp, or null before the
+ * first sample (a parked element's rVFC does not fire). */
+export function presentedS(el: HTMLVideoElement)
+    : { t: number; at: number } | null {
+  const s = presentedMap.get(el);
+  return s && s.t != null ? { t: s.t, at: s.at } : null;
+}
+
 /* R1-B — verified presentation probe. A synchronous drawImage into a
  * scratch canvas distinguishes "presenting to the compositor but the
  * readable frame never lands" (a fully TRANSPARENT draw — alpha 0)
@@ -308,6 +344,7 @@ export class VideoFrameSource {
       el.src = url;
       document.body.appendChild(el);
       this.el = el;
+      trackPresented(el);
       await new Promise<void>((res, rej) => {
         const to = setTimeout(() => rej(new Error(
           "metadata load timed out")), SEEK_TIMEOUT_MS * 3);
@@ -598,6 +635,7 @@ export class SegmentFrameSource {
       el.src = url;
       document.body.appendChild(el);
       this.el = el;
+      trackPresented(el);
       await new Promise<void>((res, rej) => {
         const to = setTimeout(() => rej(new Error(
           "metadata load timed out")), SEEK_TIMEOUT_MS * 3);

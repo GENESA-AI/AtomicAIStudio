@@ -364,6 +364,43 @@ describe("PreviewTransport", () => {
     expect(el.playbackRate).toBe(1);
   });
 
+  it("steers the presented identity when rVFC mediaTime is fresh", async () => {
+    /* R2 — runs 27-29: the canvas bitmap trails currentTime by a
+     * variable pipeline depth, so a fresh rVFC mediaTime (the same
+     * frame the canvas reads) outranks position. */
+    const { tr, coord, rafQ } = rig(DETAIL(), null);
+    const el = vEl() as ReturnType<typeof vEl> & {
+      requestVideoFrameCallback:
+        (cb: (n: number, m: { mediaTime: number }) => void) => number;
+    };
+    const cbs: ((n: number, m: { mediaTime: number }) => void)[] = [];
+    el.requestVideoFrameCallback = (cb) => { cbs.push(cb); return cbs.length; };
+    coord.video.set("c0", el);
+    coord.currentOps = [{
+      clipId: "c0", kind: "clip", frameIdx: 0,
+      winLo: 0, winHi: 1 / 24, seekS: 0.5 / 24,
+      matrix: [1, 0, 0, 1, 0, 0], fittedW: 0, fittedH: 0,
+      bx: 0, by: 0, opacity: 1,
+    }];
+    await tr.play(10);
+    rafQ.pop()!();            // first tick arms rVFC tracking
+    const fire = (mediaTime: number) =>
+      cbs.forEach((cb) => cb(0, { mediaTime }));
+    // Position sits on the biased target but the presented bitmap
+    // trails ~2 frames behind — position-mode would hold rate 1;
+    // presented-mode must speed the element up.
+    el.currentTime = 10 / 24 + PRESENT_LEAD_FRAMES / 24;
+    fire(10 / 24 - 2 / 24);
+    rafQ.pop()!();
+    expect(el.playbackRate).toBeGreaterThan(1);
+    // Presented lands inside the {f, f+1} window — rate restores even
+    // though position now reads behind the biased target.
+    el.currentTime = 10 / 24 + PRESENT_LEAD_FRAMES / 24 - 3 / 24;
+    fire(10 / 24 + 0.6 / 24);
+    rafQ.pop()!();
+    expect(el.playbackRate).toBe(1);
+  });
+
   it("dispose stops the loop; a stale tick does nothing", async () => {
     const { tr, coord, rafQ } = rig(DETAIL(), null);
     await tr.play(0);

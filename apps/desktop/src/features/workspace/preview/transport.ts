@@ -14,7 +14,7 @@
  */
 import type { AudioPreviewEngine } from "../audioPreview";
 import type { PreviewCoordinator } from "./coordinator";
-import { VideoFrameSource } from "./frameSource";
+import { VideoFrameSource, presentedS, trackPresented } from "./frameSource";
 import { sourceMapping } from "./frameMap";
 import type { TimelineDetail } from "../../../api/types";
 
@@ -227,7 +227,14 @@ export class PreviewTransport {
       for (const op of this.coord.currentOps) {
         if (op.kind !== "clip") continue;
         const el = this.coord.videoEl(op.clipId);
-        if (!el || !el.paused) continue;
+        /* P6-R/R2 — the skip is on TRANSPORT-OWNED playing state, not
+         * el.paused: an element mid-pulse inside requestFrame reads
+         * paused=false yet is not adopted — park() then freezes it at
+         * the pulse position and it loops unseeded forever (run-28/29
+         * parked-at-future-frame signature). A paused-but-tracked
+         * element also re-seeds: park-after-adopt must not strand it. */
+        if (!el) continue;
+        if (!el.paused && this.playing.includes(el)) continue;
         const clip = this.detail.clips.find((c) => c.id === op.clipId);
         const map = clip ? sourceMapping(clip, this.detail, nNow) : null;
         el.currentTime = (map
@@ -248,21 +255,27 @@ export class PreviewTransport {
    * rate-nudges (smooth catch-up — no seek stall, honest recovery
    * from decode starvation); beyond hard the position is genuinely
    * wrong (transition) and a direct seek lands the biased target. */
-  private schedule(el: HTMLVideoElement, targetS: number): void {
-    const devF = (el.currentTime - targetS) * this.fps();
+  private schedule(el: HTMLVideoElement, targetS: number,
+                   measS = el.currentTime,
+                   deadbandF = DRIFT_DEADBAND_FRAMES,
+                   writeS = targetS): void {
+    const devF = (measS - targetS) * this.fps();
     if (Math.abs(devF) > DRIFT_HARD_FRAMES) {
       /* P6-R/R2 — never write currentTime mid-seek (a second write
-       * queues another seek and storms the pipeline), but a STUCK
-       * seeking flag must not freeze correction forever: the rate
-       * restore below still applies to a seeking element. */
+       * queues another seek and storms the pipeline), but a stuck
+       * seeking element must not run at rate 1 while far off-target
+       * either: nudge by sign so the deviation cannot keep growing
+       * until the pending seek lands and the flag clears. */
       if (!el.seeking) {
-        try { el.currentTime = targetS; } catch { /* range ok */ }
+        try { el.currentTime = writeS; } catch { /* range ok */ }
+        el.playbackRate = 1.0;
+      } else {
+        el.playbackRate = devF > 0 ? RATE_MIN : RATE_MAX;
       }
-      el.playbackRate = 1.0;
-    } else if (devF < -DRIFT_DEADBAND_FRAMES) {
+    } else if (devF < -deadbandF) {
       el.playbackRate =
         1 + Math.min(-devF * DRIFT_RATE_GAIN, RATE_MAX - 1);
-    } else if (devF > DRIFT_DEADBAND_FRAMES) {
+    } else if (devF > deadbandF) {
       el.playbackRate =
         1 - Math.min(devF * DRIFT_RATE_GAIN, 1 - RATE_MIN);
     } else if (el.playbackRate !== 1.0) {
@@ -282,8 +295,16 @@ export class PreviewTransport {
     if (this.playingSeg && segRow && this.playingSegId === segRow.id) {
       const el = this.playingSeg;
       if (!el.paused && !el.seeking) {
-        this.schedule(el, (n - segRow.start_frame)
-          * segRow.fps_den / segRow.fps_num + lead);
+        const expect = (n - segRow.start_frame)
+          * segRow.fps_den / segRow.fps_num;
+        trackPresented(el);
+        const pres = presentedS(el);
+        if (pres && performance.now() - pres.at < 600) {
+          this.schedule(el, expect + 0.5 / this.fps(), pres.t,
+            0.5, expect + lead);
+        } else {
+          this.schedule(el, expect + lead);
+        }
       }
       return; // the segment IS the composite — nothing else to correct
     }
@@ -300,7 +321,20 @@ export class PreviewTransport {
       if (!map) continue;
       const expect = map.srcPos.num / map.srcPos.den
         * clip.src_fps_den / clip.src_fps_num;
-      this.schedule(el, expect + lead);
+      /* R2 — steer the PRESENTED identity when a fresh rVFC sample
+       * exists: the bitmap the canvas reads trails position by a
+       * variable pipeline depth (~0.2-2f across runs), so position
+       * steering leaves a systematic lead/lag. The presented target
+       * is the window centre (f+0.5) with a half-window deadband;
+       * the hard write still lands the position+lead convention. */
+      trackPresented(el);
+      const pres = presentedS(el);
+      if (pres && performance.now() - pres.at < 600) {
+        this.schedule(el, expect + 0.5 / this.fps(), pres.t,
+          0.5, expect + lead);
+      } else {
+        this.schedule(el, expect + lead);
+      }
     }
   }
 
