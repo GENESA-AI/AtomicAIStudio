@@ -71,6 +71,13 @@ export class VideoFrameSource {
     readonly proxyId: string | null = null,
   ) {}
 
+  /** The decode tier this source binds — rep-flip retention keys on
+   * it (a pooled element of the other tier stays warm but must never
+   * present). */
+  get rep(): "original" | "proxy" {
+    return this.proxyId ? "proxy" : "original";
+  }
+
   /** Load bytes + metadata once. */
   prepare(): Promise<void> {
     if (this.readyP) return this.readyP;
@@ -507,6 +514,21 @@ export class SourcePool<T extends { dispose(): void } = FrameSource> {
   /** Existing source without creating/touching LRU. */
   peek(clipId: string): T | undefined {
     return this.sources.get(clipId);
+  }
+
+  /** Iterate live sources (bounded pause sweep on a decode-tier
+   * flip — no removal). */
+  forEach(fn: (s: T) => void): void {
+    for (const s of this.sources.values()) fn(s);
+  }
+
+  /** Drop one source (dispose + remove) — rep-mismatch eviction. */
+  remove(clipId: string): void {
+    const s = this.sources.get(clipId);
+    if (!s) return;
+    s.dispose();
+    this.sources.delete(clipId);
+    this.lru = this.lru.filter((k) => k !== clipId);
   }
 
   disposeAll(): void {

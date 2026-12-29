@@ -3,7 +3,7 @@
 // disposal. Deterministic: injected raf + clock.
 import { describe, expect, it, vi } from "vitest";
 import type { TimelineClip, TimelineDetail, TimelineTrack } from "../../../api/types";
-import { DRIFT_FRAMES, PreviewTransport } from "./transport";
+import { DRIFT_DEADBAND_FRAMES, PreviewTransport } from "./transport";
 import type { PreviewCoordinator } from "./coordinator";
 import type { AudioPreviewEngine } from "../audioPreview";
 import type { DrawOp } from "./compositor";
@@ -242,13 +242,14 @@ describe("PreviewTransport", () => {
       matrix: [1, 0, 0, 1, 0, 0], fittedW: 0, fittedH: 0,
       bx: 0, by: 0, opacity: 1,
     }];
-    await tr.play(0);         // el.currentTime set to seekS, then drifted
-    el.currentTime = 5.0;     // ~120 frames off — beyond ±1.5
+    await tr.play(0);         // el.currentTime seeded to seekS+lead
+    el.currentTime = 5.0;     // ~120 frames off — beyond the hard bound
     rafQ.pop()!();            // tick: same frame → drift check runs
+    // Hard seek lands the biased target: frame start + present lead.
     expect(el.currentTime).toBeCloseTo(0.5 / 24, 9);
   });
 
-  it("a video inside the drift window is left alone", async () => {
+  it("a video slightly ahead is rate-nudged down, not re-seeked", async () => {
     const { tr, coord, rafQ } = rig(DETAIL(), null);
     const el = vEl();
     coord.video.set("c0", el);
@@ -260,10 +261,48 @@ describe("PreviewTransport", () => {
     }];
     await tr.play(0);
     const mapped = 0.5 / 24;
-    // drift exactly at half the tolerance — no correction
-    el.currentTime = mapped + DRIFT_FRAMES * (1 / 24) * 0.5;
+    // Ahead of the biased target by ~0.75 frames — inside the nudge
+    // band: position untouched, playbackRate slows to reconverge.
+    el.currentTime = mapped + 0.75 / 24;
     rafQ.pop()!();
-    expect(el.currentTime).not.toBeCloseTo(mapped, 9);
+    expect(el.currentTime).not.toBeCloseTo(mapped - 1 / 24, 9);
+    expect(el.playbackRate).toBeLessThan(1);
+  });
+
+  it("a video trailing past the deadband is rate-nudged up", async () => {
+    const { tr, coord, rafQ } = rig(DETAIL(), null);
+    const el = vEl();
+    coord.video.set("c0", el);
+    coord.currentOps = [{
+      clipId: "c0", kind: "clip", frameIdx: 0,
+      winLo: 0, winHi: 1 / 24, seekS: 0.5 / 24,
+      matrix: [1, 0, 0, 1, 0, 0], fittedW: 0, fittedH: 0,
+      bx: 0, by: 0, opacity: 1,
+    }];
+    await tr.play(0);
+    // ~1 frame BEHIND the biased target — the P-6 systematic lag
+    // signature: the scheduler speeds the element up, no seek stall.
+    el.currentTime = 0.5 / 24 - 1.0 / 24;
+    rafQ.pop()!();
+    expect(el.playbackRate).toBeGreaterThan(1);
+  });
+
+  it("a video inside the deadband restores rate 1.0", async () => {
+    const { tr, coord, rafQ } = rig(DETAIL(), null);
+    const el = vEl();
+    coord.video.set("c0", el);
+    coord.currentOps = [{
+      clipId: "c0", kind: "clip", frameIdx: 0,
+      winLo: 0, winHi: 1 / 24, seekS: 0.5 / 24,
+      matrix: [1, 0, 0, 1, 0, 0], fittedW: 0, fittedH: 0,
+      bx: 0, by: 0, opacity: 1,
+    }];
+    await tr.play(0);
+    el.playbackRate = 1.3;   // a prior nudge must restore
+    // inside the deadband: position within ±deadband of biased target
+    el.currentTime = 0.5 / 24 + DRIFT_DEADBAND_FRAMES * 0.5 / 24;
+    rafQ.pop()!();
+    expect(el.playbackRate).toBe(1);
   });
 
   it("dispose stops the loop; a stale tick does nothing", async () => {

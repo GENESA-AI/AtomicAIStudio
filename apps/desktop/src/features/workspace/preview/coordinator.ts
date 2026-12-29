@@ -484,28 +484,49 @@ export class PreviewCoordinator {
   }
 
   /** The composite's current decode tier — flips only when the
-   * per-frame decision changes (never per-op); a flip disposes
-   * pooled elements so newly-created sources bind the new tier. */
+   * per-frame decision changes (never per-op). E2-D retention: a
+   * flip no longer disposes pooled elements — the other tier's
+   * sources stay pooled-but-parked (paused, rep-invisible, inside
+   * the same MAX_VIDEO_SOURCES bound) so a flip back reuses a warm
+   * decoder instead of paying a full cold reacquire. Sources of the
+   * wrong tier are dropped lazily on access; real lifecycle events
+   * (profile select, proxy refresh, dispose) still disposeAll. */
   private compositeSource: "original" | "proxy" | null = null;
   /** The proxy profile decode-tier sources bind (explicit select or
    * the unified quality under a 'proxy' decision); null = original. */
   private decodeProf: string | null = null;
 
-  /** Resolve the composite decode tier for this frame's decision and
-   * recycle pooled sources on a flip. Explicit sourceProfile stays
-   * the sticky override (refused semantics preserved). */
+  /** Resolve the composite decode tier for this frame's decision;
+   * on a flip the pooled elements pause in place (parked) rather
+   * than being disposed. Explicit sourceProfile stays the sticky
+   * override (refused semantics preserved). */
   private compositeDecode(decision: SourceDecision): string | null {
     const want: "original" | "proxy" = this.sourceProfile
       ? "proxy"
       : (decision.source === "proxy" ? "proxy" : "original");
     if (this.compositeSource !== want) {
       this.compositeSource = want;
-      this.pool.disposeAll();
+      this.pool.forEach((s) => {
+        if (s instanceof VideoFrameSource) {
+          try { s.element()?.pause(); } catch { /* parked */ }
+        }
+      });
       this.drawables.clear();
     }
     this.decodeProf = this.sourceProfile
       ?? (want === "proxy" ? this.effProfile() : null);
     return this.decodeProf;
+  }
+
+  /** A pooled source for the CURRENT decode tier: a same-tier
+   * parked source restores warm; a wrong-tier source is dropped and
+   * recreated — never presented under the wrong representation. */
+  private srcFor(clipId: string): FrameSource {
+    const s = this.pool.peek(clipId);
+    if (s instanceof VideoFrameSource && s.rep !== this.compositeSource) {
+      this.pool.remove(clipId);
+    }
+    return this.pool.get(clipId);
   }
 
   /** Ops where the selected representation exists. Under an explicit
@@ -763,7 +784,7 @@ export class PreviewCoordinator {
     for (const op of ops) {
       if (op.kind !== "clip") continue;
       if (!this.isCurrent(g)) return null;
-      const src = this.pool.get(op.clipId);
+      const src = this.srcFor(op.clipId);
       /* Slow `seeked` landings still repaint — a cold source whose
        * verify bound expires mid-seek must not freeze the pre-seek
        * composite on the canvas. */
@@ -928,9 +949,13 @@ export class PreviewCoordinator {
     return this.segmentFor(n);
   }
 
-  /** Source handle for transport playback/drift correction. */
+  /** Source handle for transport playback/drift correction —
+   * rep-gated: a parked wrong-tier element must never be steered or
+   * presented. */
   source(clipId: string): FrameSource | undefined {
-    return this.pool.peek(clipId);
+    const s = this.pool.peek(clipId);
+    return s instanceof VideoFrameSource
+        && s.rep !== this.compositeSource ? undefined : s;
   }
 
   /** Present the video element of a clip for playback (no seek). */

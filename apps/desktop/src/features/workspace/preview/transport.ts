@@ -21,8 +21,24 @@ import type { TimelineDetail } from "../../../api/types";
 export type TransportState =
   | "idle" | "playing" | "paused" | "buffering" | "ended";
 
-/** Presented-video drift tolerance before a corrective seek. */
-export const DRIFT_FRAMES = 1.5;
+/** Presentation scheduling vs the authoritative clock (E2-B): each
+ * playing element is steered to sit PRESENT_LEAD_FRAMES timeline
+ * frames AHEAD of the clock-mapped position — inside the accepted
+ * {f, f+1} presented window — rather than trailing it. The element
+ * genuinely decodes at that position; nothing about the reported
+ * frame identity is shifted. */
+export const PRESENT_LEAD_FRAMES = 0.5;
+/** |deviation| bounds in timeline frames: inside the deadband the
+ * element restores rate 1.0; between deadband and HARD the element
+ * rate-nudges toward the target (smooth catch-up, no seek stall);
+ * beyond HARD the position is genuinely wrong (a region transition,
+ * not drift) and a direct seek applies. */
+export const DRIFT_DEADBAND_FRAMES = 0.2;
+export const DRIFT_HARD_FRAMES = 8;
+/** Rate-nudge gain (per timeline frame of deviation) and bounds —
+ * muted elements only; pitch is never affected. */
+const DRIFT_RATE_GAIN = 0.15;
+const RATE_MIN = 0.8, RATE_MAX = 1.3;
 
 export interface TransportHooks {
   onSeek?: (frame: number) => void;
@@ -74,6 +90,12 @@ export class PreviewTransport {
     return this.detail.fps_num / this.detail.fps_den;
   }
   private end(): number { return this.coord.programEndFrames; }
+  /** Media-seconds of present lead (PRESENT_LEAD_FRAMES in timeline
+   * frames) — positions are media times, so the lead converts through
+   * the timeline rate directly. */
+  private leadS(): number {
+    return PRESENT_LEAD_FRAMES / this.fps();
+  }
 
   private live = false; // position advances only while playing
 
@@ -139,7 +161,8 @@ export class PreviewTransport {
     }
     if (el && row && this.playingSeg !== el) {
       this.stopClipVideos();
-      const pos = (n - row.start_frame) * row.fps_den / row.fps_num;
+      const pos = (n - row.start_frame) * row.fps_den / row.fps_num
+        + this.leadS();
       try { el.currentTime = pos; } catch { /* out-of-range ok */ }
       el.playbackRate = 1.0;
       el.play().catch(() => { /* keep-warm failed — frames still draw */ });
@@ -186,34 +209,63 @@ export class PreviewTransport {
     if (allLive) return; // every covering element already running
     void this.coord.requestFrame(n).then(() => {
       if (this._state !== "playing") return;
+      /* The decode resolved some time after the request — seed at the
+       * LIVE clock + present lead, not the stale request frame. */
+      const nNow = this.frame(), lead = this.leadS();
       for (const op of this.coord.currentOps) {
         if (op.kind !== "clip") continue;
         const el = this.coord.videoEl(op.clipId);
         if (!el || !el.paused) continue;
-        el.currentTime = op.seekS;
+        const clip = this.detail.clips.find((c) => c.id === op.clipId);
+        const map = clip ? sourceMapping(clip, this.detail, nNow) : null;
+        el.currentTime = (map
+          ? map.srcPos.num / map.srcPos.den
+            * clip!.src_fps_den / clip!.src_fps_num
+          : op.seekS) + lead;
         el.playbackRate = 1.0;
-        el.play().then(() => this.playing.push(el))
-          .catch(() => { /* decode keep-warm failed */ });
+        el.play().then(() => {
+          if (!this.playing.includes(el)) this.playing.push(el);
+        }).catch(() => { /* decode keep-warm failed */ });
       }
     });
   }
 
-  /** Drift correction: each playing video's mediaTime should sit at the
-   * expected source position; a video drifting past DRIFT_FRAMES is
-   * re-seeked to its mapped frame. */
+  /** Presentation scheduling (E2-B): steer one element toward the
+   * clock-mapped position plus the present lead. Inside the deadband
+   * the rate restores; between deadband and hard the element
+   * rate-nudges (smooth catch-up — no seek stall, honest recovery
+   * from decode starvation); beyond hard the position is genuinely
+   * wrong (transition) and a direct seek lands the biased target. */
+  private schedule(el: HTMLVideoElement, targetS: number): void {
+    const devF = (el.currentTime - targetS) * this.fps();
+    if (Math.abs(devF) > DRIFT_HARD_FRAMES) {
+      try { el.currentTime = targetS; } catch { /* range ok */ }
+      el.playbackRate = 1.0;
+    } else if (devF < -DRIFT_DEADBAND_FRAMES) {
+      el.playbackRate =
+        1 + Math.min(-devF * DRIFT_RATE_GAIN, RATE_MAX - 1);
+    } else if (devF > DRIFT_DEADBAND_FRAMES) {
+      el.playbackRate =
+        1 - Math.min(devF * DRIFT_RATE_GAIN, 1 - RATE_MIN);
+    } else if (el.playbackRate !== 1.0) {
+      el.playbackRate = 1.0;
+    }
+  }
+
+  /** Drift correction: each playing video's mediaTime is steered to
+   * the clock-mapped position plus the present lead — bounded
+   * rate-nudging for ordinary drift, a direct seek only beyond the
+   * hard bound (a real position discontinuity, never routine lag). */
   private correctDrift(): void {
     const n = this.frame();
+    const lead = this.leadS();
     // P-4 — segment playback: expected position is (n − origin)/fps.
     const segRow = this.coord.segmentRowFor(n);
     if (this.playingSeg && segRow && this.playingSegId === segRow.id) {
       const el = this.playingSeg;
       if (!el.paused && !el.seeking) {
-        const expect = (n - segRow.start_frame)
-          * segRow.fps_den / segRow.fps_num;
-        if (Math.abs(el.currentTime - expect)
-            > DRIFT_FRAMES * segRow.fps_den / segRow.fps_num) {
-          el.currentTime = expect;
-        }
+        this.schedule(el, (n - segRow.start_frame)
+          * segRow.fps_den / segRow.fps_num + lead);
       }
       return; // the segment IS the composite — nothing else to correct
     }
@@ -226,10 +278,7 @@ export class PreviewTransport {
       if (!map) continue;
       const expect = map.srcPos.num / map.srcPos.den
         * clip.src_fps_den / clip.src_fps_num;
-      if (Math.abs(el.currentTime - expect)
-          > DRIFT_FRAMES * clip.src_fps_den / clip.src_fps_num) {
-        el.currentTime = map.seekS;
-      }
+      this.schedule(el, expect + lead);
     }
   }
 
@@ -263,12 +312,17 @@ export class PreviewTransport {
     // play() is keep-warm, never awaited: a pending media promise
     // (e.g. WebView2 deferring until canplay) must not block the
     // transport — the repaint loop draws frames either way.
-    const segRow = this.coord.segmentRowFor(f);
+    /* Seed positions from the LIVE clock + present lead — audio has
+     * already advanced past f by the async setup, so seeding at the
+     * request frame would start every element trailing it. */
+    const n0 = this.frame();
+    const lead = this.leadS();
+    const segRow = this.coord.segmentRowFor(n0);
     if (segRow) {
-      const el = this.coord.segmentEl(f);
+      const el = this.coord.segmentEl(n0);
       if (el) {
-        el.currentTime = (f - segRow.start_frame)
-          * segRow.fps_den / segRow.fps_num;
+        el.currentTime = (n0 - segRow.start_frame)
+          * segRow.fps_den / segRow.fps_num + lead;
         el.playbackRate = 1.0;
         el.play().catch(() => { /* keep-warm failed — frames still draw */ });
         this.playingSeg = el;
@@ -279,7 +333,12 @@ export class PreviewTransport {
         if (op.kind !== "clip") continue;
         const el = this.coord.videoEl(op.clipId);
         if (!el) continue;
-        el.currentTime = op.seekS;
+        const clip = this.detail.clips.find((c) => c.id === op.clipId);
+        const map = clip ? sourceMapping(clip, this.detail, n0) : null;
+        el.currentTime = (map
+          ? map.srcPos.num / map.srcPos.den
+            * clip!.src_fps_den / clip!.src_fps_num
+          : op.seekS) + lead;
         el.playbackRate = 1.0;
         el.play().catch(() => { /* decode keep-warm failed — frames still draw */ });
         this.playing.push(el);
