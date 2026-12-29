@@ -3,7 +3,7 @@
 // disposal. Deterministic: injected raf + clock.
 import { describe, expect, it, vi } from "vitest";
 import type { TimelineClip, TimelineDetail, TimelineTrack } from "../../../api/types";
-import { DRIFT_DEADBAND_FRAMES, PreviewTransport } from "./transport";
+import { DRIFT_DEADBAND_FRAMES, PRESENT_LEAD_FRAMES, PreviewTransport } from "./transport";
 import type { PreviewCoordinator } from "./coordinator";
 import type { AudioPreviewEngine } from "../audioPreview";
 import type { DrawOp } from "./compositor";
@@ -282,7 +282,7 @@ describe("PreviewTransport", () => {
     el.currentTime = 5.0;     // ~120 frames off — beyond the hard bound
     rafQ.pop()!();            // tick: same frame → drift check runs
     // Hard seek lands the biased target: frame start + present lead.
-    expect(el.currentTime).toBeCloseTo(0.75 / 24, 9);
+    expect(el.currentTime).toBeCloseTo(PRESENT_LEAD_FRAMES / 24, 9);
   });
 
   it("a video slightly ahead is rate-nudged down, not re-seeked", async () => {
@@ -296,10 +296,10 @@ describe("PreviewTransport", () => {
       bx: 0, by: 0, opacity: 1,
     }];
     await tr.play(0);
-    const mapped = 0.75 / 24;  // biased target: frame start + lead
+    const mapped = PRESENT_LEAD_FRAMES / 24;  // biased target: frame start + lead
     // Ahead of the biased target by ~0.75 frames — inside the nudge
     // band: position untouched, playbackRate slows to reconverge.
-    el.currentTime = mapped + 0.75 / 24;
+    el.currentTime = mapped + PRESENT_LEAD_FRAMES / 24;
     rafQ.pop()!();
     expect(el.currentTime).not.toBeCloseTo(mapped - 1 / 24, 9);
     expect(el.playbackRate).toBeLessThan(1);
@@ -318,7 +318,7 @@ describe("PreviewTransport", () => {
     await tr.play(0);
     // ~1 frame BEHIND the biased target — the P-6 systematic lag
     // signature: the scheduler speeds the element up, no seek stall.
-    el.currentTime = 0.75 / 24 - 1.0 / 24;
+    el.currentTime = PRESENT_LEAD_FRAMES / 24 - 1.0 / 24;
     rafQ.pop()!();
     expect(el.playbackRate).toBeGreaterThan(1);
   });
@@ -339,7 +339,7 @@ describe("PreviewTransport", () => {
     }];
     await tr.play(0);
     el.seeking = true;                      // flag stuck — never cleared
-    el.currentTime = 0.75 / 24 + 7.6 / 24;  // the observed ~8-frame lead
+    el.currentTime = PRESENT_LEAD_FRAMES / 24 + 7.6 / 24;  // the observed ~8-frame lead
     const before = el.currentTime;
     rafQ.pop()!();
     expect(el.currentTime).toBe(before);    // no position write mid-seek
@@ -359,7 +359,7 @@ describe("PreviewTransport", () => {
     await tr.play(0);
     el.playbackRate = 1.3;   // a prior nudge must restore
     // inside the deadband: position within ±deadband of biased target
-    el.currentTime = 0.75 / 24 + DRIFT_DEADBAND_FRAMES * 0.5 / 24;
+    el.currentTime = PRESENT_LEAD_FRAMES / 24 + DRIFT_DEADBAND_FRAMES * 0.5 / 24;
     rafQ.pop()!();
     expect(el.playbackRate).toBe(1);
   });

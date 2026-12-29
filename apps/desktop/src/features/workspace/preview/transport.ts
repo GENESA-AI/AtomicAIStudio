@@ -26,11 +26,13 @@ export type TransportState =
  * frames AHEAD of the clock-mapped position — inside the accepted
  * {f, f+1} presented window — rather than trailing it. The element
  * genuinely decodes at that position; nothing about the reported
- * frame identity is shifted. The lead must stay below one frame:
- * presented = floor(clock + lead − lag), so a lead <1 can never
- * overshoot the window's f+1 edge while it widens the trailing
- * slack a decode-starved element may absorb. */
-export const PRESENT_LEAD_FRAMES = 0.75;
+ * frame identity is shifted. The lead must sit above the measured pipeline depth: runs
+ * 27/28 showed the media pipeline's presented-bitmap lag at
+ * ~1.7-2 frames on this stack (elements parked at position
+ * f+0.9 still read f-1 on the canvas), so presented =
+ * floor(clock + lead - pipelineLag) centers the accepted
+ * {f, f+1} window only when lead exceeds that lag. */
+export const PRESENT_LEAD_FRAMES = 2.0;
 /** |deviation| bounds in timeline frames: inside the deadband the
  * element restores rate 1.0; between deadband and HARD the element
  * rate-nudges toward the target (smooth catch-up, no seek stall);
