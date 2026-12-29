@@ -925,7 +925,9 @@ export class PreviewCoordinator {
         const c = this.ctx;
         if (!c || !this.isCurrent(g) || !this.ops.length) return;
         drawPlan(c, this.ops,
-          (o) => this.liveDrawable(this.drawables.get(o.clipId)),
+          (o) => this.liveDrawable(this.drawables.get(o.clipId))
+            ?? this.liveDrawable(
+              this.pool.peek(o.clipId)?.current() ?? null),
           this.canvas);
       };
       let res: FrameResult;
@@ -968,7 +970,13 @@ export class PreviewCoordinator {
     });
     this.ops = finalOps;
     drawPlan(ctx, finalOps,
-      (op) => this.liveDrawable(this.drawables.get(op.clipId)),
+      (op) => this.liveDrawable(this.drawables.get(op.clipId))
+      /* P6-R/R3 — a prewarmed but not-yet-bound element still paints
+       * its parked frame: falling back to the pooled source's
+       * current() covers the boundary-adoption window (runs 27/30
+       * painted black while the bind was in flight). */
+      ?? this.liveDrawable(
+        this.pool.peek(op.clipId)?.current() ?? null),
       this.canvas);
     this.hooks.onPresented?.(n);
     return n;
@@ -1076,7 +1084,13 @@ export class PreviewCoordinator {
     });
     this.ops = finalOps;
     const r = drawPlan(ctx, finalOps,
-      (op) => this.liveDrawable(this.drawables.get(op.clipId)),
+      (op) => this.liveDrawable(this.drawables.get(op.clipId))
+      /* P6-R/R3 — a prewarmed but not-yet-bound element still paints
+       * its parked frame: falling back to the pooled source's
+       * current() covers the boundary-adoption window (runs 27/30
+       * painted black while the bind was in flight). */
+      ?? this.liveDrawable(
+        this.pool.peek(op.clipId)?.current() ?? null),
       this.canvas);
     this.hooks.onPresented?.(n);
     return r.pending.length ? null : n;
