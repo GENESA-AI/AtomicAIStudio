@@ -399,8 +399,12 @@ export class PreviewTransport {
     const end = this.end();
     if (f >= end) f = 0;
     // Static composite at the start frame first — the picture lands
-    // before audio/video motion.
-    await this.coord.requestFrame(f);
+    // before audio/video motion. The playback hint also opens the
+    // native decode session here — its spawn overlaps the awaited
+    // seed decode + engine warmup, so the first clocked tick streams
+    // a session read instead of paying a cold spawn after the clock
+    // is already running (the startup-transient signature).
+    await this.coord.requestFrame(f, true);
     if (this.disposed) return;
     this.baseS = f / fps;
     this.anchorS = this.now();
