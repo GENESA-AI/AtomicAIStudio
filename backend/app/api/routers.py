@@ -3993,6 +3993,17 @@ def follow_eval(timeline_id: str,
     return out
 
 
+@api_router.get("/api/projects/{project_id}/native-decode/stats")
+def native_decode_stats(
+    project: Project = Depends(get_project),
+):
+    """P6-N §10 — actual resource counters + the mechanical limits.
+    Registered before the {etype} catch-alls (literal routes must
+    precede them — see the bibles note below)."""
+    from app.domain import native_decode as nd
+    return nd.REGISTRY.stats()
+
+
 # ---------- bibles ----------
 # NOTE: registered after all literal /api/projects/{id}/<name> routes —
 # FastAPI matches in order and {etype} would otherwise shadow them.
@@ -4294,15 +4305,6 @@ def native_session_close(
     decoder inside the cancellation deadline."""
     from app.domain import native_decode as nd
     return {"closed": nd.REGISTRY.close(session_id)}
-
-
-@api_router.get("/api/projects/{project_id}/native-decode/stats")
-def native_decode_stats(
-    project: Project = Depends(get_project),
-):
-    """P6-N §10 — actual resource counters + the mechanical limits."""
-    from app.domain import native_decode as nd
-    return nd.REGISTRY.stats()
 
 
 # ---------- websocket ----------
