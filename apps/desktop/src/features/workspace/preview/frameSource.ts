@@ -90,9 +90,15 @@ export class VideoFrameSource {
       el.muted = true;
       el.playsInline = true;
       el.preload = "auto";
-      // rVFC only fires for elements that composite — park offscreen.
-      el.style.cssText = "position:fixed;left:-10000px;top:0;"
-        + "width:2px;height:2px;opacity:0;pointer-events:none";
+      /* rVFC (and the presented frame drawImage reads) only update
+       * for elements the compositor actually paints — an offscreen
+       * or fully-transparent element is skipped and drawImage keeps
+       * returning the STALE last-presented frame (run-13: playing
+       * elements at the correct currentTime still painted idx 0 for
+       * ~2s). Keep the element painted but imperceptible: 2×2px at
+       * 1% opacity in the viewport corner. */
+      el.style.cssText = "position:fixed;left:0;top:0;"
+        + "width:2px;height:2px;opacity:0.01;pointer-events:none";
       el.setAttribute("aria-hidden", "true");
       el.setAttribute("data-testid", this.proxyId
         ? `p1-px-${this.proxyId.slice(-6)}`
@@ -307,8 +313,11 @@ export class SegmentFrameSource {
       el.muted = true;
       el.playsInline = true;
       el.preload = "auto";
-      el.style.cssText = "position:fixed;left:-10000px;top:0;"
-        + "width:2px;height:2px;opacity:0;pointer-events:none";
+      // Same compositor-visible parking as the clip source — an
+      // unpainted element's presented frame never advances for
+      // drawImage (see VideoFrameSource).
+      el.style.cssText = "position:fixed;left:0;top:0;"
+        + "width:2px;height:2px;opacity:0.01;pointer-events:none";
       el.setAttribute("aria-hidden", "true");
       el.setAttribute("data-testid",
         `p4-seg-${this.segmentId.slice(-6)}`);
