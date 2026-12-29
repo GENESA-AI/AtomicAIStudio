@@ -40,7 +40,15 @@ const VERIFY_SLACK_FRAMES = 0.5;
  * unrelated play, the canvas painting the stale parked frame all
  * along (cold-seek starvation 13-15s, boundary adoption gap). */
 const PRESENT_HINT_MS = 350;
-const REPARK_MS = 800;
+/* Bound the pulse's play time — a frame that never presents within
+ * this window yields verified=false honestly instead of leaving the
+ * element running (and drifting its decode position). */
+const PULSE_CAP_MS = 800;
+/* After the pulse parks, the presented bitmap can take a beat to
+ * reach the readable slot — probe briefly and repaint when it lands
+ * (a drawImage-transparent draw stays black forever otherwise —
+ * run-27: elements 'painted' at poll-end, canvas black all along). */
+const SETTLE_PROBE_MS = 300, SETTLE_TRIES = 12;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -51,14 +59,18 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * showed the pulse must outlast the presentation itself: a parked
  * element's first frame lands ~50-400ms after play(), and pausing
  * earlier cancels it — the pending rVFC then sits queued 30-50s
- * until the NEXT play. So the pulse waits for verifyP's own bound
- * (the existing timeout), parks the element, then re-lands at the
- * exact target (awaiting the re-seek's `seeked`) so the parked
- * position AND the readable slot agree on the verified frame.
- * onLate fires once if a frame still presents after everything
- * settled. */
+ * until the NEXT play. Run-27 showed the pause must land INSIDE the
+ * first post-pulse presentation — parking in the rVFC freezes
+ * currentTime at the presented frame's own timestamp, so decode
+ * position and readable bitmap agree on the verified frame. A
+ * post-hoc pause lets the element drift across the frame edge
+ * (run-26's off-by-one); a re-seek back to the target invalidates
+ * the just-presented readable slot — parked seeks never re-present,
+ * so drawImage reads transparent and the canvas paints black
+ * (run-27's 12-13s rows). onLate fires once the readable bitmap is
+ * confirmed populated (or a late presentation lands). */
 async function verifyPresentation(
-  el: VFCVideo, verifyP: Promise<string | null>, targetS: number,
+  el: VFCVideo, verifyP: Promise<string | null>,
   onLate: () => void,
 ): Promise<string | null> {
   const first = await Promise.race([
@@ -79,25 +91,36 @@ async function verifyPresentation(
       el.playbackRate = 0.0625;
       const pp = el.play();
       pp.catch(() => { /* play refused — element stays parked */ });
-      await verifyP;
-      try { el.pause(); } catch { /* */ }
-      try { el.playbackRate = 1; } catch { /* */ }
-      /* Restore the exact parked position — even a near-stopped
-       * pulse can drift across the frame edge while the verify
-       * waits, and drawImage reads the frame AT currentTime. The
-       * re-seek re-lands inside the just-presented frame so the
-       * readable slot keeps it (bounded: same-frame seeks land
-       * fast). */
-      try {
-        el.currentTime = targetS;
-        await Promise.race([
-          new Promise<void>((r) =>
-            el.addEventListener("seeked", () => r(), { once: true })),
-          sleep(REPARK_MS)]);
-      } catch { /* range ok */ }
+      let pauseH: number | undefined;
+      const park = () => {
+        pauseH = undefined;
+        try { el.pause(); } catch { /* */ }
+        try { el.playbackRate = 1; } catch { /* */ }
+      };
+      if (typeof el.requestVideoFrameCallback === "function") {
+        pauseH = el.requestVideoFrameCallback(park);
+      }
+      const cap = setTimeout(park, PULSE_CAP_MS);
+      const v = await verifyP;
+      clearTimeout(cap);
+      if (pauseH !== undefined) {
+        try { el.cancelVideoFrameCallback?.(pauseH); } catch { /* */ }
+        pauseH = undefined;
+        park();
+      }
+      /* The readable bitmap can populate a beat after the present —
+       * probe-gate the repaint so the canvas re-draws when the frame
+       * really lands; the armed rVFC covers a late presentation. */
+      let tries = 0;
+      const tick = () => {
+        if (probeFramePaint(el) === "painted") { onLate(); return; }
+        if (++tries < SETTLE_TRIES) setTimeout(tick, SETTLE_PROBE_MS);
+      };
+      setTimeout(tick, 150);
       if (typeof el.requestVideoFrameCallback === "function") {
         el.requestVideoFrameCallback(() => onLate());
       }
+      return v;
     } catch { /* */ }
   }
   return verifyP;
@@ -106,6 +129,7 @@ async function verifyPresentation(
 type RVFCMeta = { mediaTime?: number; presentedFrames?: number };
 type VFCVideo = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (n: number, m: RVFCMeta) => void) => number;
+  cancelVideoFrameCallback?: (h: number) => void;
 };
 
 export const rvfcSupported = (): boolean =>
@@ -379,7 +403,7 @@ export class VideoFrameSource {
     // Verification: the presented frame's mediaTime must sit inside
     // the expected window (widened by the declared slack).
     const verifyFail = verifyP
-      ? await verifyPresentation(el, verifyP, target, late)
+      ? await verifyPresentation(el, verifyP, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {
@@ -636,7 +660,7 @@ export class SegmentFrameSource {
       return { ok: false, verified: false, reason: "superseded" };
     }
     const verifyFail = verifyP
-      ? await verifyPresentation(el, verifyP, target, late)
+      ? await verifyPresentation(el, verifyP, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {

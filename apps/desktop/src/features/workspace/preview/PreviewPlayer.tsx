@@ -282,7 +282,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
         profile: segmentProfile ?? "p720",
         revision: revisionOf(),
         origin,
-      }).then(() => undefined),
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projectId, detail.id, segmentProfile]);
   requestSegRef.current = requestSeg;

@@ -441,8 +441,36 @@ export class PreviewCoordinator {
             return s < r.end_frame && e > r.start_frame;
           })) continue;
       this.issuedPrefetch.add(key);
-      requestSegment(r.start_frame, r.end_frame)
-        .catch(() => { /* governed refusal — visible in job state */ });
+      /* P6-R/R2 — bind the cancellable job id AT COMMIT time, not at
+       * row-observation time: the obsolete pass drops a prefetch key
+       * whose window moved on — if the generating row has not been
+       * seen yet the job id is lost and the job runs to completion
+       * uncancelled (run-27: cancel check found a still-running
+       * auto job with cancel_requested=0). A commit resolving after
+       * the span went obsolete cancels its job immediately; one that
+       * lands while the span is still wanted records the id so a
+       * LATER obsolete pass can cancel through the governed path. */
+      void requestSegment(r.start_frame, r.end_frame).then((res) => {
+        const jid = (res as { jobId?: string | null } | null
+          | undefined)?.jobId ?? null;
+        if (!jid) return;
+        const wanted = [...this.issuedPrefetch, ...this.issuedJobs.keys()]
+          .some((k) => {
+            const [s, e] = k.split("-").map(Number);
+            return s < r.end_frame && e > r.start_frame;
+          });
+        if (wanted) {
+          const prev = this.issuedJobs.get(key);
+          if (prev && prev !== jid) {
+            apiFetch(`/api/jobs/${prev}/cancel`, { method: "POST" })
+              .catch(() => { /* superseded render — cancel */ });
+          }
+          this.issuedJobs.set(key, jid);
+        } else {
+          apiFetch(`/api/jobs/${jid}/cancel`, { method: "POST" })
+            .catch(() => { /* cancel refusal — state stays honest */ });
+        }
+      }).catch(() => { /* governed refusal — visible in job state */ });
     }
   }
 
@@ -473,12 +501,22 @@ export class PreviewCoordinator {
       if (!cover) continue;
       this.issuedPrefetch.delete(key);
       if (cover.status === "generating" && cover.job_id) {
+        const prev = this.issuedJobs.get(key);
+        if (prev && prev !== cover.job_id) {
+          apiFetch(`/api/jobs/${prev}/cancel`, { method: "POST" })
+            .catch(() => { /* orphaned job — governed cancel */ });
+        }
         this.issuedJobs.set(key, cover.job_id);
       }
     }
     for (const [key, jid] of [...this.issuedJobs]) {
       const row = rows.find((r) => r.job_id === jid);
-      if (!row || row.status !== "generating") {
+      /* A commit-bound job id must survive until its row appears —
+       * dropping a not-yet-observed mapping loses the cancellable
+       * and strands the running job (same gap as run-27). Only a
+       * row that exists AND left 'generating' means the job reached
+       * a terminal state — nothing left to cancel. */
+      if (row && row.status !== "generating") {
         this.issuedJobs.delete(key);
       }
     }
