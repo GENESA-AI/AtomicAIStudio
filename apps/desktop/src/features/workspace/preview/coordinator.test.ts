@@ -7,10 +7,12 @@ import type {
 } from "../../../api/types";
 import { PreviewCoordinator } from "./coordinator";
 import type { Ctx2d } from "./compositor";
+import { NativeFrameSource } from "./nativeSource";
 
 const apiFetch = vi.fn();
 vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
+  getBackendInfo: async () => ({ baseUrl: "http://b", token: "t" }),
 }));
 
 /* ── controllable frame sources ─────────────────────────────────── */
@@ -815,5 +817,108 @@ describe("prewarmAhead — bounded source preparation", () => {
     expect(pool.peek("cN")).toBeUndefined();   // skipped, not evicted
     expect(st.warmed).toEqual([]);
     expect(pool.size).toBe(6);
+  });
+});
+
+/* ── P6-NQ — assist starvation escalation ────────────────────────
+ * The demonstrated defect class: a starved element 'painted' yet
+ * presenting stale/unverified content — the luma probe cannot see
+ * it. Under assist the clip escalates to verified native delivery
+ * (sticky), displacing the pooled element source. */
+describe("P6-NQ — assist starvation escalation", () => {
+  const natFetch = () => vi.fn(async (url: string,
+      init?: RequestInit) => {
+    const b = JSON.parse(String(init?.body ?? "{}"));
+    if (url.endsWith("/native-frame")) {
+      return new Response(new Uint8Array(4 * 2 * 4), { status: 200,
+        headers: { "X-NF-Source-Frame": String(b.source_frame),
+          "X-NF-Width": "4", "X-NF-Height": "2",
+          "X-NF-Elapsed-Ms": "3" } });
+    }
+    if (url.endsWith("/native-sessions") && init?.method === "POST") {
+      return new Response(JSON.stringify({ session_id: "s1" }),
+        { status: 200 });
+    }
+    if (url.includes("/native-sessions/s1/frame")) {
+      return new Response(new Uint8Array(4 * 2 * 4), { status: 200,
+        headers: { "X-NF-Source-Frame": String(b.source_frame),
+          "X-NF-Width": "4", "X-NF-Height": "2",
+          "X-NF-Elapsed-Ms": "3", "X-NF-Session": "s1" } });
+    }
+    if (url.includes("/native-sessions/s1")) {
+      return new Response(JSON.stringify({ closed: true }));
+    }
+    return new Response("{}", { status: 200 });
+  });
+  const stubNative = () => {
+    vi.stubGlobal("ImageData", class {
+      width: number; height: number; data: Uint8ClampedArray;
+      constructor(d: Uint8ClampedArray, w: number, h: number) {
+        this.data = d; this.width = w; this.height = h;
+      }
+    });
+    vi.stubGlobal("createImageBitmap",
+      vi.fn(async () => ({ width: 4, height: 2, close() {} })));
+    vi.stubGlobal("fetch", natFetch());
+  };
+  const poolOf = (c: PreviewCoordinator) =>
+    (c as unknown as {
+      pool: { peek(id: string): unknown } }).pool;
+  const drawablesOf = (c: PreviewCoordinator) =>
+    (c as unknown as {
+      drawables: Map<string, { draw: CanvasImageSource;
+        w: number; h: number } | null> }).drawables;
+
+  it("an unverified element result escalates to verified native "
+    + "delivery and displaces the pooled element source", async () => {
+    stubNative();
+    const ctx = recCtx();
+    const c = new PreviewCoordinator();
+    await c.attach(ctx, DETAIL(), "p");
+    c.setNativeMode("assist");
+    st.verifiedFlag = false;             // element returns, identity unproven
+    expect(await c.requestFrame(5)).toBe(5);
+    expect(poolOf(c).peek("c0")).toBeInstanceOf(NativeFrameSource);
+    expect(c.decodePaths()["c0"]).toBe("native");
+    expect(st.disposed).toBeGreaterThan(0); // starved element evicted
+    expect(ctx.calls.some((x) => x[0] === "drawImage")).toBe(true);
+  });
+
+  it("a playing element seconds off the clock escalates "
+    + "mid-playback (sticky)", async () => {
+    stubNative();
+    const ctx = recCtx();
+    const c = new PreviewCoordinator();
+    await c.attach(ctx, DETAIL(), "p");
+    c.setNativeMode("assist");
+    expect(await c.requestFrame(5)).toBe(5);
+    // Bound drawable is a 'painted' element ~10s off its required
+    // position — the starvation signature the luma probe cannot see.
+    const el = document.createElement("video");
+    Object.defineProperty(el, "currentTime",
+      { value: 10, configurable: true });
+    drawablesOf(c).set("c0", { draw: el, w: 640, h: 360 });
+    for (let i = 0; i < 5; i++) c.repaintPresented(5);
+    expect(poolOf(c).peek("c0")).not.toBeInstanceOf(NativeFrameSource);
+    c.repaintPresented(5);               // 6th drifted tick — escalate
+    expect(poolOf(c).peek("c0")).toBeInstanceOf(NativeFrameSource);
+    expect(c.decodePaths()["c0"]).toBe("native");
+  });
+
+  it("a healthy playing element inside the window never escalates",
+    async () => {
+    const ctx = recCtx();
+    const c = new PreviewCoordinator();
+    await c.attach(ctx, DETAIL(), "p");
+    c.setNativeMode("assist");
+    expect(await c.requestFrame(5)).toBe(5);
+    const el = document.createElement("video");
+    Object.defineProperty(el, "currentTime",
+      { value: 5.5 / 24, configurable: true }); // exactly on seekS
+    drawablesOf(c).set("c0", { draw: el, w: 640, h: 360 });
+    for (let i = 0; i < 8; i++) c.repaintPresented(5);
+    expect(poolOf(c).peek("c0"))
+      .not.toBeInstanceOf(NativeFrameSource);
+    expect(c.decodePaths()["c0"]).toBe("element");
   });
 });

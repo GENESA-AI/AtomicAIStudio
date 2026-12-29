@@ -152,6 +152,13 @@ export class PreviewCoordinator {
   /* One in-flight native delivery during playback — a second tick
    * while it runs is an honest held frame, never a queue. */
   private nativePlayPending = false;
+  /* P6-NQ — per-clip consecutive ticks where a playing element's
+   * presented position sits far off the frame the clock requires:
+   * a starved decoder paints 'painted' (luma cannot see staleness)
+   * while its content is seconds stale. */
+  private nativeDriftTicks = new Map<string, number>();
+  private static readonly NATIVE_DRIFT_S = 0.5;
+  private static readonly NATIVE_DRIFT_TICKS = 6;
   private srcSha = new Map<string, string>();
 
   constructor(private hooks: CoordinatorHooks = {}) {}
@@ -254,6 +261,7 @@ export class PreviewCoordinator {
     this.drawables.clear();
     this.segSources.disposeAll();
     this.segDrawable = null;
+    this.nativeDriftTicks.clear();
   }
 
   private makeSegSource(rowId: string): SegmentFrameSource
@@ -321,6 +329,7 @@ export class PreviewCoordinator {
     this.segExcluded.clear();
     this.segPaintMiss = 0;
     this.segPaintMissId = null;
+    this.nativeDriftTicks.clear();
     this.refreshDiagnostics();
   }
 
@@ -385,6 +394,7 @@ export class PreviewCoordinator {
     this.segExcluded.clear();
     this.segPaintMiss = 0;
     this.segPaintMissId = null;
+    this.nativeDriftTicks.clear();
     this.refreshDiagnostics();
   }
 
@@ -622,6 +632,8 @@ export class PreviewCoordinator {
       this.segExcluded.clear();
       this.segPaintMiss = 0;
       this.segPaintMissId = null;
+    this.nativeDriftTicks.clear();
+      this.nativeDriftTicks.clear();
     }
     this.refreshDiagnostics();
   }
@@ -834,6 +846,8 @@ export class PreviewCoordinator {
       this.segExcluded.clear();
       this.segPaintMiss = 0;
       this.segPaintMissId = null;
+    this.nativeDriftTicks.clear();
+      this.nativeDriftTicks.clear();
       this.coverage = cov;
       const assets: Record<string, Asset> = {};
       this.assetsMeta = {};
@@ -1027,21 +1041,29 @@ export class PreviewCoordinator {
         res = { ok: false, verified: false,
           reason: (e as Error).message };
       }
-      /* P6-N assist — an element that failed outright OR verified yet
-       * still delivers a TRANSPARENT bitmap (the F11/starved-slot
-       * signature) escalates to verified native delivery for this
-       * clip, sticky in the pool. 'black' alone never escalates — an
-       * opaque dark frame can be legitimate content (P6-F15); the
-       * native path resolves the ambiguity by actually delivering. */
+      /* P6-N assist — an element that failed outright, returned an
+       * UNVERIFIED frame (starved pipeline: `seeked` never proved
+       * identity — the drawn content can be a stale held frame),
+       * or verified yet still delivers a TRANSPARENT bitmap (the
+       * F11/starved-slot signature) escalates to verified native
+       * delivery for this clip, sticky in the pool. 'black' alone
+       * never escalates — an opaque dark frame can be legitimate
+       * content (P6-F15); the native path resolves the ambiguity by
+       * actually delivering. */
       if (this.nativeMode === "assist"
           && src instanceof VideoFrameSource
           && this.admission?.byClip[op.clipId]?.mode !== "image"
-          && (!res.ok || (res.verified && src.paintProbe() === "blank"))) {
+          && (!res.ok || res.verified === false
+            || (res.verified && src.paintProbe() === "blank"))) {
         const nat = this.makeNative(op.clipId,
           this.proxyFor(
             this.detail!.clips.find((x) => x.id === op.clipId)!
               .source_asset_id)?.id ?? null);
         if (nat) {
+          /* put() refuses to displace a pooled source — the starved
+           * element must be removed first or the native source is
+           * disposed on the spot and the escalation silently no-ops. */
+          this.pool.remove(op.clipId);
           this.pool.put(op.clipId, nat);
           try {
             res = await nat.frameAt(
@@ -1204,6 +1226,56 @@ export class PreviewCoordinator {
       ?? this.liveDrawable(
         this.pool.peek(op.clipId)?.current() ?? null),
       this.canvas);
+    /* P6-NQ — mid-playback starvation escalation under assist: a
+     * playing element that paints 'painted' while its decode position
+     * sits far off the frame the clock requires is presenting stale
+     * content — the luma probe cannot see it, and no seek-path probe
+     * runs during playback. Sustained drift escalates the clip to the
+     * verified native path (sticky) and pauses the starved element so
+     * its decoder stops competing for the pipeline. */
+    if (this.nativeMode === "assist") {
+      const driftSeen = new Set<string>();
+      for (const op of finalOps) {
+        if (op.kind !== "clip") continue;
+        driftSeen.add(op.clipId);
+        if (this.pool.peek(op.clipId) instanceof NativeFrameSource
+            || this.admission?.byClip[op.clipId]?.mode === "image") {
+          this.nativeDriftTicks.delete(op.clipId);
+          continue;
+        }
+        const d = this.drawables.get(op.clipId);
+        const el = d?.draw instanceof HTMLVideoElement ? d.draw : null;
+        const clip = clipById.get(op.clipId);
+        const map = clip ? sourceMapping(clip, detail, n) : null;
+        const driftS = el && map
+          ? Math.abs(el.currentTime - map.seekS) : 0;
+        const starved = el != null && map != null && !el.seeking
+          && driftS > PreviewCoordinator.NATIVE_DRIFT_S;
+        if (starved) {
+          const t = (this.nativeDriftTicks.get(op.clipId) ?? 0) + 1;
+          this.nativeDriftTicks.set(op.clipId, t);
+          if (t >= PreviewCoordinator.NATIVE_DRIFT_TICKS) {
+            const nat = this.makeNative(op.clipId,
+              this.proxyFor(clip!.source_asset_id)?.id ?? null);
+            if (nat) {
+              this.diagnostics.push(
+                `clip ${op.clipId.slice(-6)} starved ${driftS.toFixed(2)}s`
+                + " off the clock — escalating to verified native delivery");
+              this.hooks.onDiagnostics?.(this.diagnostics);
+              this.pool.remove(op.clipId);
+              this.pool.put(op.clipId, nat);
+              try { el.pause(); } catch { /* best effort */ }
+            }
+            this.nativeDriftTicks.delete(op.clipId);
+          }
+        } else {
+          this.nativeDriftTicks.delete(op.clipId);
+        }
+      }
+      for (const k of [...this.nativeDriftTicks.keys()]) {
+        if (!driftSeen.has(k)) this.nativeDriftTicks.delete(k);
+      }
+    }
     /* P6-N N3 — native playback delivery: each clock-advanced frame
      * is fetched through the verified path, bounded to ONE in-flight
      * delivery — a tick that lands while a decode is still running
@@ -1407,6 +1479,7 @@ export class PreviewCoordinator {
     this.segExcluded.clear();
     this.segPaintMiss = 0;
     this.segPaintMissId = null;
+    this.nativeDriftTicks.clear();
     this.issuedPrefetch.clear();
     this.issuedJobs.clear();
     this.renderedMode = false;
