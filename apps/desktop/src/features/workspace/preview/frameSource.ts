@@ -88,7 +88,7 @@ async function verifyPresentation(
    * the decode position agree on one frame. The rVFC handle is
    * always cancelled once the wait ends — a stale parked callback
    * would otherwise pause a later legitimate play. */
-  const presentOnce = async (): Promise<void> => {
+  const presentOnce = async (nearMediaTime?: number): Promise<void> => {
     if (!el.paused || el.ended) return;
     try {
       el.playbackRate = 0.0625;
@@ -101,14 +101,36 @@ async function verifyPresentation(
         if (typeof el.requestVideoFrameCallback === "function") {
           await new Promise<void>((res) => {
             done = res;
-            h = el.requestVideoFrameCallback!(() => {
+            const park = () => {
               h = undefined;
               /* Pause INSIDE the presentation — position freezes at
                * the presented frame's own timestamp. */
               try { el.pause(); } catch { /* */ }
               try { el.playbackRate = 1; } catch { /* */ }
               res();
-            });
+            };
+            const onFrame = (_n: number, md: RVFCMeta) => {
+              /* P6-R — a pulse after a seek can present the PRE-SEEK
+               * frame first (the pipeline drains stale content before
+               * the new position decodes): parking there freezes the
+               * readable slot on the wrong frame while currentTime
+               * lands at the target — the bound element then reads
+               * 'painted' yet draws the stale bitmap (run-31's black
+               * canvas with a painted, correctly-parked element).
+               * The stale frame sits on EITHER side of the target
+               * (forward seeks drain content below, backward seeks
+               * drain content above) — keep pulsing until the pipeline
+               * actually presents a frame NEAR the re-parked
+               * position. */
+              if (nearMediaTime != null && md.mediaTime != null
+                  && Math.abs(md.mediaTime - nearMediaTime)
+                    > 0.075) {
+                h = el.requestVideoFrameCallback!(onFrame);
+                return;
+              }
+              park();
+            };
+            h = el.requestVideoFrameCallback!(onFrame);
           });
         }
       } finally {
@@ -122,7 +144,7 @@ async function verifyPresentation(
     } catch { /* */ }
   };
 
-  await presentOnce();
+  await presentOnce(targetS);
   const v = await verifyP;
   /* Re-land the exact parked position, then present THAT frame too:
    * drawImage reads the frame at currentTime on this stack — pulse
@@ -136,7 +158,7 @@ async function verifyPresentation(
         el.addEventListener("seeked", () => r(), { once: true })),
       sleep(REPARK_MS)]);
   } catch { /* range ok */ }
-  await presentOnce();
+  await presentOnce(targetS);
   /* The readable bitmap can populate a beat after the present —
    * probe-gate the repaint so the canvas re-draws when the frame
    * really lands; the armed rVFC covers a late presentation. */
