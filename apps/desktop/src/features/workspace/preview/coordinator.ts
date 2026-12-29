@@ -901,7 +901,8 @@ export class PreviewCoordinator {
   /** Render output frame n into the bound canvas. Latest-request-wins:
    * an older generation never paints after a newer request. Returns
    * the painted frame or null when superseded/failed. */
-  async requestFrame(n: number): Promise<number | null> {
+  async requestFrame(n: number, playbackHint = false)
+      : Promise<number | null> {
     const ctx = this.ctx, detail = this.detail, ad = this.admission;
     if (!ctx || !detail || !ad || !ad.rateOk || this.disposed) {
       return null;
@@ -1016,7 +1017,8 @@ export class PreviewCoordinator {
       try {
         res = src instanceof NativeFrameSource
           ? await src.frameAt(
-              op.frameIdx, op.winLo, op.winHi, g, this.isCurrent, n)
+              op.frameIdx, op.winLo, op.winHi, g, this.isCurrent, n,
+              playbackHint)
           : await src.frameAt(
               op.frameIdx, op.winLo, op.winHi, g, this.isCurrent);
       } catch (e) {
@@ -1219,7 +1221,7 @@ export class PreviewCoordinator {
          * clock will HAVE at present so the painted identity lands
          * inside the ±1 window instead of trailing it. */
         const lead = n + 1 < this.programEndFrames ? n + 1 : n;
-        void this.requestFrame(lead)
+        void this.requestFrame(lead, true)
           .finally(() => { this.nativePlayPending = false; });
       }
     }

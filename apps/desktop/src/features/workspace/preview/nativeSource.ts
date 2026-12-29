@@ -250,10 +250,14 @@ export class NativeFrameSource {
     return b;
   }
 
-  /** Clip-source frameAt (same shape as VideoFrameSource's). */
+  /** Clip-source frameAt (same shape as VideoFrameSource's).
+   * `playback` marks a clock-driven request — the first successful
+   * playback delivery promotes the session eagerly rather than
+   * waiting for the forward streak (playback IS sequential). */
   async frameAt(
     idx: number, _winLo: number, _winHi: number, gen: number,
     isCurrent: (g: number) => boolean, globalFrame?: number,
+    playback = false,
   ): Promise<FrameResult> {
     if (this.dead) {
       return { ok: false, verified: false, reason: "source disposed" };
@@ -267,8 +271,16 @@ export class NativeFrameSource {
     const token = `nf${this.owner}-${seq}`;
     this.inFlight = token;
     stats.requests++;
+    /* Playback promotion is eager: a clock-driven request is already
+     * sequential intent — open the session in PARALLEL with this
+     * one-shot so the next tick streams (~30ms) instead of paying
+     * another ~270ms one-shot while the streak builds. */
+    const opening = playback && !this.sessId && !this.sessOpenP
+      && !this.dead;
+    if (opening) this.sessOpenP = this.openSession(idx + 1);
     try {
-      const res = await this.deliver(idx, gen, token, globalFrame);
+      const res = await this.deliver(
+        idx, gen, token, globalFrame, opening);
       if (this.dead || !isCurrent(gen) || seq !== this.seq) {
         NativeFrameSource.deferClose(res.bitmap);
         return { ok: false, verified: false, reason: "superseded" };
@@ -321,15 +333,16 @@ export class NativeFrameSource {
    * session serves forward targets (skip-counted); refusal closes it
    * and falls back to a one-shot exact decode. */
   private async deliver(idx: number, gen: number, token: string,
-      globalFrame?: number): Promise<NativeFrameResponse> {
+      globalFrame?: number, skipSession = false)
+      : Promise<NativeFrameResponse> {
     const mark = (s: string) => { document.title = `NF${this.owner}:${idx}:${s}`; };
     mark("d");
-    if (this.sessOpenP) {
+    if (this.sessOpenP && !skipSession) {
       mark("d-open");
       await NativeFrameSource.bounded(this.sessOpenP,
         NativeFrameSource.READ_BOUND_MS, "session open");
     }
-    if (this.sessId) {
+    if (this.sessId && !skipSession) {
       const sid = this.sessId;
       try {
         mark("d-sread");
