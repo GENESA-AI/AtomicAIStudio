@@ -26,8 +26,11 @@ export type TransportState =
  * frames AHEAD of the clock-mapped position — inside the accepted
  * {f, f+1} presented window — rather than trailing it. The element
  * genuinely decodes at that position; nothing about the reported
- * frame identity is shifted. */
-export const PRESENT_LEAD_FRAMES = 0.5;
+ * frame identity is shifted. The lead must stay below one frame:
+ * presented = floor(clock + lead − lag), so a lead <1 can never
+ * overshoot the window's f+1 edge while it widens the trailing
+ * slack a decode-starved element may absorb. */
+export const PRESENT_LEAD_FRAMES = 0.75;
 /** |deviation| bounds in timeline frames: inside the deadband the
  * element restores rate 1.0; between deadband and HARD the element
  * rate-nudges toward the target (smooth catch-up, no seek stall);
@@ -35,6 +38,10 @@ export const PRESENT_LEAD_FRAMES = 0.5;
  * not drift) and a direct seek applies. */
 export const DRIFT_DEADBAND_FRAMES = 0.2;
 export const DRIFT_HARD_FRAMES = 8;
+/** Bounded prewarm horizon (E2-D): sources covering this far ahead
+ * of the playhead get materialized + positioned early so a region
+ * boundary isn't a cold decode. ~2s at 24fps. */
+export const PREWARM_HORIZON_FRAMES = 48;
 /** Rate-nudge gain (per timeline frame of deviation) and bounds —
  * muted elements only; pitch is never affected. */
 const DRIFT_RATE_GAIN = 0.15;
@@ -129,6 +136,7 @@ export class PreviewTransport {
       this.coord.repaintPresented(f);
       this.hooks.onSeek?.(f);
       this.syncSegmentPlayback(f);
+      this.coord.prewarmAhead(f, PREWARM_HORIZON_FRAMES);
     }
     this.correctDrift();
     this.rafId = this.raf(this.tick);

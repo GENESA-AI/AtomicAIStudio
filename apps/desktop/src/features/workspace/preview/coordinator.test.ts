@@ -16,6 +16,7 @@ vi.mock("../../../api/client", () => ({
 /* ── controllable frame sources ─────────────────────────────────── */
 const st = vi.hoisted(() => ({
   frames: [] as { clipKind: string; idx: number }[],
+  warmed: [] as unknown[][],
   disposed: 0,
   gate: null as Promise<void> | null,
   verifiedFlag: true,
@@ -26,7 +27,9 @@ vi.mock("./frameSource", async (importOriginal) => {
   class FakeVideo {
     constructor(
       readonly projectId: string, readonly assetId: string,
-      readonly fpsNum: number, readonly fpsDen: number) {}
+      readonly fpsNum: number, readonly fpsDen: number,
+      readonly proxyId: string | null = null) {}
+    get rep() { return this.proxyId ? "proxy" : "original"; }
     prepare() { return Promise.resolve(); }
     async frameAt(idx: number, _lo: number, _hi: number, gen: number,
       isCurrent: (g: number) => boolean) {
@@ -37,6 +40,7 @@ vi.mock("./frameSource", async (importOriginal) => {
       return { ok: true, verified: st.verifiedFlag,
         drawable: { draw: {} as CanvasImageSource, w: 640, h: 360 } };
     }
+    warm(t: number) { st.warmed.push(["video", this.assetId, t]); }
     current() { return { draw: {} as CanvasImageSource, w: 640, h: 360 }; }
     element() { return null; }
     dispose() { st.disposed++; }
@@ -49,6 +53,7 @@ vi.mock("./frameSource", async (importOriginal) => {
       return { ok: true, verified: true,
         drawable: { draw: {} as CanvasImageSource, w: 320, h: 180 } };
     }
+    warm() { st.warmed.push(["image", this.assetId]); }
     current() { return { draw: {} as CanvasImageSource, w: 320, h: 180 }; }
     dispose() { st.disposed++; }
   }
@@ -71,6 +76,7 @@ vi.mock("./frameSource", async (importOriginal) => {
       return { ok: true, verified: st.verifiedFlag,
         drawable: { draw: {} as CanvasImageSource, w: 640, h: 360 } };
     }
+    warm() { st.warmed.push(["segment", this.rowId]); }
     current() {
       return this.el
         ? { draw: {} as CanvasImageSource,
@@ -161,7 +167,8 @@ const defer = () => {
 };
 
 beforeEach(() => {
-  st.frames.length = 0; st.disposed = 0; st.gate = null;
+  st.frames.length = 0; st.warmed.length = 0;
+  st.disposed = 0; st.gate = null;
   st.verifiedFlag = true;
   apiFetch.mockReset();
   apiFetch.mockResolvedValue({ items: [ASSET()], total: 1 });
@@ -612,5 +619,67 @@ describe("P-6 — adaptive preparation", () => {
     const st = c.preparationStatus();
     expect(st.generatingRows).toBe(1);
     expect(st.generatingFrames).toBe(48);
+  });
+});
+
+/* ── P-6-E2 — bounded decode prewarm ────────────────────────────── */
+describe("prewarmAhead — bounded source preparation", () => {
+  it("materializes the horizon clip's source once, at its mapped "
+    + "position", async () => {
+    const c = new PreviewCoordinator();
+    const d = DETAIL({ clips: [
+      CLIP("c0", { out_frame: 72, src_frames: 72 }),
+      CLIP("c1", { start_frames: 72, in_frame: 0,
+        out_frame: 72, src_frames: 72 }),
+    ] });
+    await c.attach(recCtx(), d, "p");
+    c.prewarmAhead(24, 48);            // horizon lands inside c1
+    const pool = (c as unknown as {
+      pool: { peek(id: string): unknown } }).pool;
+    expect(pool.peek("c1")).toBeTruthy();
+    expect(st.warmed).toEqual([["video", "a", expect.any(Number)]]);
+    c.prewarmAhead(24, 48);            // idempotent — already pooled
+    expect(st.warmed).toHaveLength(1);
+  });
+
+  it("warms the next covering segment row inside the horizon only",
+    async () => {
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setRenderedMode(true);
+    await c.refreshSegments([
+      SEG({ id: "s1", start_frame: 40, end_frame: 80 }),
+      SEG({ id: "s2", start_frame: 400, end_frame: 440 }),
+    ]);
+    c.prewarmAhead(0, 48);             // s1 inside, s2 outside
+    expect(st.warmed).toEqual([["segment", "s1"]]);
+  });
+
+  it("never exceeds the pool cap — full pools skip instead of "
+    + "evicting a live decoder", async () => {
+    const c = new PreviewCoordinator();
+    const clips = ["c0", "c1", "c2", "c3", "c4", "c5"].map((id, i) =>
+      CLIP(id, { start_frames: i * 72, in_frame: 0, out_frame: 72,
+        src_frames: 72 }));
+    const d = DETAIL({ clips: [
+      ...clips,
+      CLIP("cN", { start_frames: 432, in_frame: 0, out_frame: 72,
+        src_frames: 72 })] });
+    await c.attach(recCtx(), d, "p");
+    // fill the pool to the cap with distinct clip sources
+    const pool = (c as unknown as {
+      pool: { peek(id: string): unknown; size: number } }).pool;
+    await c.requestFrame(0);           // c0
+    await c.requestFrame(72);          // c1
+    await c.requestFrame(144);         // c2
+    await c.requestFrame(216);         // c3
+    await c.requestFrame(288);         // c4
+    await c.requestFrame(360);         // c5 — pool at cap (6)
+    expect(pool.size).toBe(6);
+    st.warmed.length = 0;
+    c.prewarmAhead(384, 48);           // horizon lands inside cN
+    expect(pool.peek("cN")).toBeUndefined();   // skipped, not evicted
+    expect(st.warmed).toEqual([]);
+    expect(pool.size).toBe(6);
   });
 });

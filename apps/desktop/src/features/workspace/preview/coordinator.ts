@@ -29,7 +29,7 @@ import {
 import { fitDims, programEnd } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
 import {
-  SourceLatch, type SourceDecision,
+  SourceLatch, intervalAt, selectSource, type SourceDecision,
 } from "./hybridSelect";
 import {
   fetchCoverage, generatingFrames, obsoleteRequests, planPrefetch,
@@ -909,6 +909,78 @@ export class PreviewCoordinator {
       (op) => this.drawables.get(op.clipId) ?? null, this.canvas);
     this.hooks.onPresented?.(n);
     return r.pending.length ? null : n;
+  }
+
+  /** P-6-E2 — bounded decode prewarm: while the transport plays,
+   * materialize + position the sources the playhead needs inside
+   * `horizonF` — the next covering segment row (a rendered span's
+   * whole-canvas cold decode is the worst held state) and clip ops
+   * at the horizon edge whose source isn't pooled yet. Bounded:
+   * never exceeds the pool caps (evicting a live/parked decoder for
+   * speculation is a worse trade — a full pool simply skips), and
+   * look-ahead decisions run through the PURE select rule so the
+   * documented latch state is never advanced early. The real
+   * requestFrame at entry still verifies identity — warm only pays
+   * the metadata + position cost ahead of the deadline. */
+  prewarmAhead(n: number, horizonF: number): void {
+    const detail = this.detail, ad = this.admission;
+    if (!detail || !ad || !ad.rateOk || this.disposed) return;
+    /* Next segment row covering within the horizon — 'rendered'
+     * decision decided purely (no latch mutation). */
+    const decidePure = (m: number): SourceDecision => {
+      if (this.coverage) {
+        const iv = intervalAt(this.coverage.intervals, m);
+        return iv ? selectSource(this.hybridMode, iv)
+          : { source: "unavailable",
+            reason: `frame ${m} is outside the visual program` };
+      }
+      if (this.renderedMode) {
+        const s = coveringSegment(this.segments, m,
+          this.segmentProfile);
+        if (s) return { source: "rendered", reason: "rendered mode" };
+      }
+      return { source: "original", reason: "interactive composite" };
+    };
+    for (const row of this.segments) {
+      if (row.start_frame <= n || row.start_frame > n + horizonF
+          || decidePure(row.start_frame).source !== "rendered") {
+        continue;
+      }
+      if (this.segSources.size >= this.segSources.cap) break;
+      this.segSources.get(row.id).warm();
+    }
+    /* Clip ops at the horizon edge: build the future-tier source
+     * ahead of the boundary — a cold boundary composite otherwise
+     * holds black for the element's whole metadata+seek latency. */
+    if (decidePure(n + horizonF).source === "rendered"
+        || decidePure(n + horizonF).source === "unavailable") {
+      return; // the segment (or an honest unavailable) covers it
+    }
+    const want: "original" | "proxy" = this.sourceProfile ? "proxy"
+      : (decidePure(n + horizonF).source === "proxy"
+        ? "proxy" : "original");
+    const prof = this.sourceProfile
+      ?? (want === "proxy" ? this.effProfile() : null);
+    for (const op of compositePlan(detail, ad, n + horizonF)) {
+      if (op.kind !== "clip") continue;
+      if (this.pool.peek(op.clipId)) continue;
+      if (this.pool.size >= this.pool.cap) break;
+      const c = detail.clips.find((x) => x.id === op.clipId);
+      if (!c) continue;
+      if (ad.byClip[op.clipId]?.mode === "image") {
+        const s = new ImageFrameSource(
+          this.projectId, c.source_asset_id);
+        this.pool.put(op.clipId, s); s.warm(); continue;
+      }
+      const px = prof ? this.proxies.find((p) =>
+        p.asset_id === c.source_asset_id && p.profile === prof
+        && p.status === "ready" && p.file_url) : null;
+      const s = new VideoFrameSource(this.projectId,
+        c.source_asset_id, c.src_fps_num, c.src_fps_den,
+        px?.id ?? null);
+      this.pool.put(op.clipId, s);
+      s.warm(op.seekS);
+    }
   }
 
   /** P-4 — paint a whole-canvas segment drawable: black base, then

@@ -69,6 +69,9 @@ class FakeCoord {
   }>();
   async requestFrame(n: number) { this.requested.push(n); return n; }
   repaintPresented(n: number) { this.repainted.push(n); return n; }
+  prewarmed: [number, number][] = [];
+  prewarmAhead(n: number, h: number) { this.prewarmed.push([n, h]); }
+  hasDrawable(_id: string) { return false; }
   videoEl(id: string) { return this.video.get(id) ?? null; }
   /** P-4 — rendered-segment surfaces; the fake has no segments. */
   segmentRowFor(_n: number) { return null; }
@@ -246,7 +249,7 @@ describe("PreviewTransport", () => {
     el.currentTime = 5.0;     // ~120 frames off — beyond the hard bound
     rafQ.pop()!();            // tick: same frame → drift check runs
     // Hard seek lands the biased target: frame start + present lead.
-    expect(el.currentTime).toBeCloseTo(0.5 / 24, 9);
+    expect(el.currentTime).toBeCloseTo(0.75 / 24, 9);
   });
 
   it("a video slightly ahead is rate-nudged down, not re-seeked", async () => {
@@ -260,7 +263,7 @@ describe("PreviewTransport", () => {
       bx: 0, by: 0, opacity: 1,
     }];
     await tr.play(0);
-    const mapped = 0.5 / 24;
+    const mapped = 0.75 / 24;  // biased target: frame start + lead
     // Ahead of the biased target by ~0.75 frames — inside the nudge
     // band: position untouched, playbackRate slows to reconverge.
     el.currentTime = mapped + 0.75 / 24;
@@ -282,7 +285,7 @@ describe("PreviewTransport", () => {
     await tr.play(0);
     // ~1 frame BEHIND the biased target — the P-6 systematic lag
     // signature: the scheduler speeds the element up, no seek stall.
-    el.currentTime = 0.5 / 24 - 1.0 / 24;
+    el.currentTime = 0.75 / 24 - 1.0 / 24;
     rafQ.pop()!();
     expect(el.playbackRate).toBeGreaterThan(1);
   });
@@ -300,7 +303,7 @@ describe("PreviewTransport", () => {
     await tr.play(0);
     el.playbackRate = 1.3;   // a prior nudge must restore
     // inside the deadband: position within ±deadband of biased target
-    el.currentTime = 0.5 / 24 + DRIFT_DEADBAND_FRAMES * 0.5 / 24;
+    el.currentTime = 0.75 / 24 + DRIFT_DEADBAND_FRAMES * 0.5 / 24;
     rafQ.pop()!();
     expect(el.playbackRate).toBe(1);
   });

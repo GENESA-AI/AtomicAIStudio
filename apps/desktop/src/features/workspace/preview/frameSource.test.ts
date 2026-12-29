@@ -11,24 +11,31 @@ vi.mock("../../../api/client", () => ({
   fetchSegmentObjectUrl: vi.fn(async () => "blob:seg"),
 }));
 
-import { SegmentFrameSource, VideoFrameSource } from "./frameSource";
+import {
+  SegmentFrameSource, SourcePool, VideoFrameSource,
+} from "./frameSource";
 
 interface FakeEl {
   videoWidth: number;
   videoHeight: number;
   currentTime: number;
+  paused: boolean;
+  plays: number;
   listeners: Record<string, Array<(...a: unknown[]) => void>>;
   rvfc: Array<(n: number, m: { mediaTime?: number }) => void>;
   addEventListener(ev: string, fn: (...a: unknown[]) => void): void;
   removeEventListener(ev: string, fn: (...a: unknown[]) => void): void;
   requestVideoFrameCallback(
     cb: (n: number, m: { mediaTime?: number }) => void): number;
+  play(): Promise<void>;
+  pause(): void;
   seeked(): void;
   present(mediaTime: number): void;
 }
 
 const fakeEl = (): FakeEl => ({
   videoWidth: 640, videoHeight: 360, currentTime: 0,
+  paused: true, plays: 0,
   listeners: {}, rvfc: [],
   addEventListener(ev, fn) {
     (this.listeners[ev] ??= []).push(fn);
@@ -38,6 +45,8 @@ const fakeEl = (): FakeEl => ({
       = (this.listeners[ev] ?? []).filter((f) => f !== fn);
   },
   requestVideoFrameCallback(cb) { this.rvfc.push(cb); return 1; },
+  play() { this.plays++; this.paused = false; return Promise.resolve(); },
+  pause() { this.paused = true; },
   seeked() {
     for (const fn of [...(this.listeners.seeked ?? [])]) fn();
   },
@@ -170,4 +179,94 @@ describe("late `seeked` landings repaint (P-6)", () => {
       expect(repaints).toHaveLength(0);
     } finally { vi.useRealTimers(); }
   });
+});
+
+/* P-6-E2 regression — a paused element can hold the decoded seek
+ * frame tens of seconds before the compositor presents it; one
+ * muted play cycle forces the pending frame out, then pauses on
+ * the first present. */
+describe("paused-element presentation kick (E2-D)", () => {
+  it("VideoFrameSource: paused element plays once, pauses on first "
+    + "present", async () => {
+    vi.useFakeTimers();
+    try {
+      const { src, el } = makeVideo();
+      const p = src.frameAt(60, 60 / 24, 61 / 24, 7, () => true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.plays).toBe(1);          // the kick fired
+      el.seeked();
+      el.present(60.5 / 24);             // verify + kick-stop rVFCs
+      await vi.advanceTimersByTimeAsync(10);
+      const res = await p;
+      expect(res.ok).toBe(true);
+      expect(res.verified).toBe(true);
+      expect(el.paused).toBe(true);      // paused on first present
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("SegmentFrameSource: identical kick contract", async () => {
+    vi.useFakeTimers();
+    try {
+      const { src, el } = makeSeg();
+      const p = src.frameAt(260, 7, () => true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.plays).toBe(1);
+      el.seeked();
+      el.present(2.51);
+      await vi.advanceTimersByTimeAsync(10);
+      const res = await p;
+      expect(res.ok).toBe(true);
+      expect(el.paused).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+/* P-6-E2 regression — bounded decode prewarm: warm() positions a
+ * source near its upcoming target (no verification) and repeats
+ * only for a materially different target; the pool accepts
+ * caller-built sources inside the same cap. */
+describe("bounded prewarm (E2-D)", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("VideoFrameSource.warm positions once per material target",
+    async () => {
+      const { src, el } = makeVideo();
+      src.warm(2.0);
+      await flush(); await flush(); await flush();
+      expect(el.currentTime).toBe(2.0);
+      el.currentTime = 9;                // someone else positioned it
+      src.warm(2.0);                     // same target — no re-seek
+      await flush(); await flush();
+      expect(el.currentTime).toBe(9);
+      src.warm(3.0);                     // material change — re-warm
+      await flush(); await flush();
+      expect(el.currentTime).toBe(3.0);
+    });
+
+  it("SegmentFrameSource.warm positions at the segment start",
+    async () => {
+      const { src, el } = makeSeg();
+      src.warm();
+      await flush(); await flush(); await flush();
+      expect(el.currentTime).toBeCloseTo(0.5 / 24, 9);
+      el.currentTime = 3;
+      src.warm();                        // once per segment
+      await flush(); await flush();
+      expect(el.currentTime).toBe(3);
+    });
+
+  it("SourcePool.put inserts a caller-built source inside the cap",
+    () => {
+      const disposed: string[] = [];
+      const mk = (id: string) =>
+        ({ dispose: () => disposed.push(id) });
+      const pool = new SourcePool(2, mk);
+      pool.get("a"); pool.get("b");
+      const s = mk("c");
+      pool.put("c", s);
+      expect(pool.peek("c")).toBe(s);
+      expect(pool.size).toBe(2);         // cap evicted the LRU 'a'
+      expect(pool.peek("a")).toBeUndefined();
+      expect(disposed).toEqual(["a"]);
+    });
 });

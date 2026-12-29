@@ -190,6 +190,24 @@ export class VideoFrameSource {
       });
     }
     el.currentTime = target;
+    /* A paused element can hold the just-decoded seek frame tens of
+     * seconds before the compositor presents it (E2 measured 27–47s
+     * under WebView2 software decode) — the element is technically
+     * rendered but parked offscreen so Chromium deprioritizes its
+     * first present. Kick one muted play cycle: the pending seeked
+     * frame presents immediately, then we pause on it. No audible
+     * side effect (elements are always muted); a play() rejection
+     * simply leaves the original late-present path armed. */
+    if (el.paused) {
+      void el.play().then(() => {
+        const stop = () => { try { el.pause(); } catch { /* */ } };
+        if (typeof el.requestVideoFrameCallback === "function") {
+          el.requestVideoFrameCallback(stop);
+        } else {
+          setTimeout(stop, 150);
+        }
+      }).catch(() => { /* policy — the seeked frame still lands */ });
+    }
     await new Promise<void>((res) => {
       const to = setTimeout(() => {
         el.removeEventListener("seeked", done);
@@ -225,6 +243,25 @@ export class VideoFrameSource {
     const el = this.el;
     if (!el || el.videoWidth <= 0) return null;
     return { draw: el, w: el.videoWidth, h: el.videoHeight };
+  }
+
+  /** Bounded prewarm (E2-D): fetch + metadata + position near the
+   * target WITHOUT verification — the boundary's real requestFrame
+   * still verifies identity. The warm seek serializes behind any
+   * queued verified work via seekTail; repeat transport ticks are
+   * cheap (only a materially different target re-warms). */
+  private warmedTo = Number.NaN;
+  warm(targetS: number): void {
+    if (Number.isFinite(this.warmedTo)
+        && Math.abs(this.warmedTo - targetS) < 0.5) return;
+    this.warmedTo = targetS;
+    void this.prepare().then(() => {
+      const el = this.el;
+      if (!el) return;
+      this.seekTail = this.seekTail.then(() => {
+        try { el.currentTime = targetS; } catch { /* range ok */ }
+      });
+    }).catch(() => { this.warmedTo = Number.NaN; });
   }
 
   /** Element access for transport (play/drift). */
@@ -373,6 +410,20 @@ export class SegmentFrameSource {
       });
     }
     el.currentTime = target;
+    /* Same paused-element presentation starvation as the clip
+     * source — a parked offscreen element can sit on the decoded
+     * seek frame for tens of seconds. Kick one muted play cycle;
+     * pause on the first present. */
+    if (el.paused) {
+      void el.play().then(() => {
+        const stop = () => { try { el.pause(); } catch { /* */ } };
+        if (typeof el.requestVideoFrameCallback === "function") {
+          el.requestVideoFrameCallback(stop);
+        } else {
+          setTimeout(stop, 150);
+        }
+      }).catch(() => { /* policy — the seeked frame still lands */ });
+    }
     await new Promise<void>((res) => {
       const to = setTimeout(() => {
         el.removeEventListener("seeked", done);
@@ -405,6 +456,22 @@ export class SegmentFrameSource {
     const el = this.el;
     if (!el || el.videoWidth <= 0) return null;
     return { draw: el, w: el.videoWidth, h: el.videoHeight };
+  }
+
+  /** Bounded prewarm (E2-D) — position at the segment start so the
+   * boundary's first verified frame isn't a cold decode. */
+  private warmed = false;
+  warm(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    const t = 0.5 * this.fpsDen / this.fpsNum;
+    void this.prepare().then(() => {
+      const el = this.el;
+      if (!el) return;
+      this.seekTail = this.seekTail.then(() => {
+        try { el.currentTime = t; } catch { /* range ok */ }
+      });
+    }).catch(() => { this.warmed = false; });
   }
 
   element(): VFCVideo | null { return this.el; }
@@ -471,6 +538,9 @@ export class ImageFrameSource {
         h: img.naturalHeight } };
   }
 
+  /** Prewarm = the same bounded fetch+decode; images never seek. */
+  warm(): void { void this.prepare().catch(() => { /* retry later */ }); }
+
   current(): Drawable | null {
     const img = this.img;
     if (!img || img.naturalWidth <= 0) return null;
@@ -514,6 +584,19 @@ export class SourcePool<T extends { dispose(): void } = FrameSource> {
   /** Existing source without creating/touching LRU. */
   peek(clipId: string): T | undefined {
     return this.sources.get(clipId);
+  }
+
+  /** Insert an externally built source (bounded prewarm — the
+   * factory only knows the CURRENT decode tier; a look-ahead source
+   * for the next tier is built by the caller). Same cap eviction. */
+  put(clipId: string, s: T): void {
+    if (!this.sources.has(clipId)) this.sources.set(clipId, s);
+    this.lru = [clipId, ...this.lru.filter((k) => k !== clipId)];
+    while (this.lru.length > this.cap) {
+      const evict = this.lru.pop()!;
+      this.sources.get(evict)?.dispose();
+      this.sources.delete(evict);
+    }
   }
 
   /** Iterate live sources (bounded pause sweep on a decode-tier
