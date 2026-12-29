@@ -472,6 +472,13 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
       cancelPreparation: () => coord().cancelPreparation(),
       setPrepStrategy: (s: PrepStrategy) =>
         coord().setPreparationStrategy(s),
+      /* P6-R — which element each bound drawable paints + its probe
+       * history (read-only; the harness reads it at failure rows). */
+      boundDrawables: () => coord().boundDrawableTestIds(),
+      probeHistory: () =>
+        (window as unknown as
+          { __p6probe?: Record<string, [number, string][]> })
+          .__p6probe ?? {},
     };
     return () => { delete w.__p1Preview; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

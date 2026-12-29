@@ -605,6 +605,17 @@ export class PreviewCoordinator {
     return this.decodeProf;
   }
 
+  /** P6-R — read-only: clipId → bound drawable's element testid, so
+   * the harness can see WHICH element the composite paints when a
+   * canvas read fails. */
+  boundDrawableTestIds(): [string, string | null][] {
+    return [...this.drawables].map(([clipId, d]) => [
+      clipId,
+      d?.draw instanceof HTMLVideoElement
+        ? d.draw.getAttribute("data-testid") : null,
+    ]);
+  }
+
   /** A drawable whose video element was detached (its source disposed
    * after the drawable was captured) can only ever paint the stale
    * last-presented frame — treat it as absent so the paint path drops

@@ -44,6 +44,7 @@ const PRESENT_HINT_MS = 350;
  * this window yields verified=false honestly instead of leaving the
  * element running (and drifting its decode position). */
 const PULSE_CAP_MS = 800;
+const REPARK_MS = 800;
 /* After the pulse parks, the presented bitmap can take a beat to
  * reach the readable slot — probe briefly and repaint when it lands
  * (a drawImage-transparent draw stays black forever otherwise —
@@ -70,7 +71,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * (run-27's 12-13s rows). onLate fires once the readable bitmap is
  * confirmed populated (or a late presentation lands). */
 async function verifyPresentation(
-  el: VFCVideo, verifyP: Promise<string | null>,
+  el: VFCVideo, verifyP: Promise<string | null>, targetS: number,
   onLate: () => void,
 ): Promise<string | null> {
   const first = await Promise.race([
@@ -78,52 +79,77 @@ async function verifyPresentation(
     sleep(PRESENT_HINT_MS).then(() => ({ done: false as const })),
   ]);
   if (first.done) return first.v;
-  if (el.paused && !el.ended) {
+  if (!(el.paused && !el.ended)) return verifyP;
+
+  /* One bounded play→park: a near-stopped rate wakes the
+   * presentation pipeline while creeping slowly, and the pause
+   * lands INSIDE the first presented frame — currentTime freezes at
+   * the presented frame's own timestamp, so the readable bitmap and
+   * the decode position agree on one frame. The rVFC handle is
+   * always cancelled once the wait ends — a stale parked callback
+   * would otherwise pause a later legitimate play. */
+  const presentOnce = async (): Promise<void> => {
+    if (!el.paused || el.ended) return;
     try {
-      /* The pulse must outlast the presentation itself: a parked
-       * element's first frame lands ~50-400ms after play(), and
-       * pausing earlier cancels it — run-25's rVFC trace showed a
-       * paused element's rVFC sitting queued 30-70s until the NEXT
-       * play. verifyP's own bound caps the pulse: one present at a
-       * near-stopped rate leaves the element inside the same frame
-       * (rate-1 overshoots the window by however long verify waits —
-       * the run-26 off-by-one). */
       el.playbackRate = 0.0625;
       const pp = el.play();
       pp.catch(() => { /* play refused — element stays parked */ });
-      let pauseH: number | undefined;
-      const park = () => {
-        pauseH = undefined;
+      let h: number | undefined;
+      let done: (() => void) | null = null;
+      const cap = setTimeout(() => done?.(), PULSE_CAP_MS);
+      try {
+        if (typeof el.requestVideoFrameCallback === "function") {
+          await new Promise<void>((res) => {
+            done = res;
+            h = el.requestVideoFrameCallback!(() => {
+              h = undefined;
+              /* Pause INSIDE the presentation — position freezes at
+               * the presented frame's own timestamp. */
+              try { el.pause(); } catch { /* */ }
+              try { el.playbackRate = 1; } catch { /* */ }
+              res();
+            });
+          });
+        }
+      } finally {
+        clearTimeout(cap);
+        if (h !== undefined) {
+          try { el.cancelVideoFrameCallback?.(h); } catch { /* */ }
+        }
         try { el.pause(); } catch { /* */ }
         try { el.playbackRate = 1; } catch { /* */ }
-      };
-      if (typeof el.requestVideoFrameCallback === "function") {
-        pauseH = el.requestVideoFrameCallback(park);
       }
-      const cap = setTimeout(park, PULSE_CAP_MS);
-      const v = await verifyP;
-      clearTimeout(cap);
-      if (pauseH !== undefined) {
-        try { el.cancelVideoFrameCallback?.(pauseH); } catch { /* */ }
-        pauseH = undefined;
-        park();
-      }
-      /* The readable bitmap can populate a beat after the present —
-       * probe-gate the repaint so the canvas re-draws when the frame
-       * really lands; the armed rVFC covers a late presentation. */
-      let tries = 0;
-      const tick = () => {
-        if (probeFramePaint(el) === "painted") { onLate(); return; }
-        if (++tries < SETTLE_TRIES) setTimeout(tick, SETTLE_PROBE_MS);
-      };
-      setTimeout(tick, 150);
-      if (typeof el.requestVideoFrameCallback === "function") {
-        el.requestVideoFrameCallback(() => onLate());
-      }
-      return v;
     } catch { /* */ }
+  };
+
+  await presentOnce();
+  const v = await verifyP;
+  /* Re-land the exact parked position, then present THAT frame too:
+   * drawImage reads the frame at currentTime on this stack — pulse
+   * drift can leave the decode position past the frame edge
+   * (run-26/28 lanes read +1) — while a bare re-seek leaves the
+   * readable slot unpresented (run-27's black canvas). */
+  try {
+    el.currentTime = targetS;
+    await Promise.race([
+      new Promise<void>((r) =>
+        el.addEventListener("seeked", () => r(), { once: true })),
+      sleep(REPARK_MS)]);
+  } catch { /* range ok */ }
+  await presentOnce();
+  /* The readable bitmap can populate a beat after the present —
+   * probe-gate the repaint so the canvas re-draws when the frame
+   * really lands; the armed rVFC covers a late presentation. */
+  let tries = 0;
+  const tick = () => {
+    if (probeFramePaint(el) === "painted") { onLate(); return; }
+    if (++tries < SETTLE_TRIES) setTimeout(tick, SETTLE_PROBE_MS);
+  };
+  setTimeout(tick, 150);
+  if (typeof el.requestVideoFrameCallback === "function") {
+    el.requestVideoFrameCallback(() => onLate());
   }
-  return verifyP;
+  return v;
 }
 
 type RVFCMeta = { mediaTime?: number; presentedFrames?: number };
@@ -153,11 +179,11 @@ const PROBE_W = 8, PROBE_H = 4;
 let probeCanvas: HTMLCanvasElement | null = null;
 
 export function probeFramePaint(el: HTMLVideoElement | null): PaintProbe {
+  let res: PaintProbe = "notready";
   if (!el || !el.isConnected || el.readyState < 2
       || el.videoWidth <= 0) {
-    return "notready";
-  }
-  try {
+    res = "notready";
+  } else try {
     probeCanvas ??= document.createElement("canvas");
     probeCanvas.width = PROBE_W;
     probeCanvas.height = PROBE_H;
@@ -168,13 +194,25 @@ export function probeFramePaint(el: HTMLVideoElement | null): PaintProbe {
     ctx.drawImage(el, 0, 0, el.videoWidth, el.videoHeight,
       0, 0, PROBE_W, PROBE_H);
     const d = ctx.getImageData(0, 0, PROBE_W, PROBE_H).data;
+    res = "blank";
     for (let i = 3; i < d.length; i += 4) {
-      if (d[i] > 0) return "painted";
+      if (d[i] > 0) { res = "painted"; break; }
     }
-    return "blank";
   } catch {
-    return "notready";
+    res = "notready";
   }
+  /* Probe history per testid — the harness reads window.__p6probe at
+   * a failure row to learn WHEN each element's readable bitmap
+   * actually populated (draw-time vs poll-end). */
+  const id = el?.getAttribute?.("data-testid");
+  if (id) {
+    const w = window as unknown as
+      { __p6probe?: Record<string, [number, string][]> };
+    const m = (w.__p6probe ??= {});
+    (m[id] ??= []).push([Math.round(performance.now()), res]);
+    if (m[id]!.length > 24) m[id]!.shift();
+  }
+  return res;
 }
 
 /* R1-A — deterministic source lifecycle surface. Names follow the
@@ -403,13 +441,33 @@ export class VideoFrameSource {
     // Verification: the presented frame's mediaTime must sit inside
     // the expected window (widened by the declared slack).
     const verifyFail = verifyP
-      ? await verifyPresentation(el, verifyP, late)
+      ? await verifyPresentation(el, verifyP, target, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {
       return { ok: false, verified: false, reason: "superseded" };
     }
     this.verified = verified;
+    /* P6-R — hand-back gate: the presented frame can take a beat to
+     * reach the readable slot — returning the drawable while
+     * drawImage still reads transparent guarantees the composite's
+     * first draw paints black and only a lucky repaint fixes it
+     * (run-27/28: elements 'painted' at poll-end, canvas black for
+     * the whole deadline). Hold the return until a probe reads real
+     * pixels — bounded, since a never-populating slot must not wedge
+     * the seek tail; the armed late-present still repaints on a
+     * late landing. */
+    for (let i = 0; i < 16; i++) {
+      /* Only a confirmed-EMPTY read justifies waiting — 'notready'
+       * means the probe cannot judge (no canvas) and must not
+       * stall the tail. */
+      if (probeFramePaint(el) !== "blank") break;
+      await sleep(150);
+      if (this.dead || this.el !== el || !isCurrent(gen)
+          || seq !== this.lastSeek) {
+        return { ok: false, verified: false, reason: "superseded" };
+      }
+    }
     return {
       ok: true, verified,
       reason: verifyFail ?? undefined,
@@ -660,13 +718,33 @@ export class SegmentFrameSource {
       return { ok: false, verified: false, reason: "superseded" };
     }
     const verifyFail = verifyP
-      ? await verifyPresentation(el, verifyP, late)
+      ? await verifyPresentation(el, verifyP, target, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {
       return { ok: false, verified: false, reason: "superseded" };
     }
     this.verified = verified;
+    /* P6-R — hand-back gate: the presented frame can take a beat to
+     * reach the readable slot — returning the drawable while
+     * drawImage still reads transparent guarantees the composite's
+     * first draw paints black and only a lucky repaint fixes it
+     * (run-27/28: elements 'painted' at poll-end, canvas black for
+     * the whole deadline). Hold the return until a probe reads real
+     * pixels — bounded, since a never-populating slot must not wedge
+     * the seek tail; the armed late-present still repaints on a
+     * late landing. */
+    for (let i = 0; i < 16; i++) {
+      /* Only a confirmed-EMPTY read justifies waiting — 'notready'
+       * means the probe cannot judge (no canvas) and must not
+       * stall the tail. */
+      if (probeFramePaint(el) !== "blank") break;
+      await sleep(150);
+      if (this.dead || this.el !== el || !isCurrent(gen)
+          || seq !== this.lastSeek) {
+        return { ok: false, verified: false, reason: "superseded" };
+      }
+    }
     return {
       ok: true, verified,
       reason: verifyFail ?? undefined,
