@@ -615,8 +615,12 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
       /* floor — never round: the transport's frame() and the store's
        * setEditFrame both floor the same clock, so a rounded write here
        * would ping-pong ±1 against them on every frac≥0.5 tick (React
-       * maximum-update-depth). */
-      setPlayheadF(Math.max(0, Math.floor(eng.positionS() * fps)));
+       * maximum-update-depth). P6-R/R2: bail out on an identical
+       * value — under a starved event loop each unconditional write
+       * still enters the nested-update chain, and the run-23 storms
+       * showed the depth cap tripping on the same-value commits. */
+      const v = Math.max(0, Math.floor(eng.positionS() * fps));
+      setPlayheadF((cur) => (cur === v ? cur : v));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

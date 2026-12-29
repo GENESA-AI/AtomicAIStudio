@@ -249,7 +249,13 @@ export class PreviewTransport {
   private schedule(el: HTMLVideoElement, targetS: number): void {
     const devF = (el.currentTime - targetS) * this.fps();
     if (Math.abs(devF) > DRIFT_HARD_FRAMES) {
-      try { el.currentTime = targetS; } catch { /* range ok */ }
+      /* P6-R/R2 — never write currentTime mid-seek (a second write
+       * queues another seek and storms the pipeline), but a STUCK
+       * seeking flag must not freeze correction forever: the rate
+       * restore below still applies to a seeking element. */
+      if (!el.seeking) {
+        try { el.currentTime = targetS; } catch { /* range ok */ }
+      }
       el.playbackRate = 1.0;
     } else if (devF < -DRIFT_DEADBAND_FRAMES) {
       el.playbackRate =
@@ -282,7 +288,11 @@ export class PreviewTransport {
     for (const op of this.coord.currentOps) {
       if (op.kind !== "clip") continue;
       const el = this.coord.videoEl(op.clipId);
-      if (!el || el.paused || el.seeking) continue;
+      /* P6-R/R2 — a seeking element still takes rate correction (the
+       * hard-seek branch inside schedule() stays gated on !seeking);
+       * skipping it entirely left a run-23 element free-running with
+       * a permanently-stuck seeking flag + a ~8-frame lead. */
+      if (!el || el.paused) continue;
       const clip = this.detail.clips.find((c) => c.id === op.clipId)!;
       const map = sourceMapping(clip, this.detail, n);
       if (!map) continue;

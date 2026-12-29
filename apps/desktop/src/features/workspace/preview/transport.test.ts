@@ -315,6 +315,29 @@ describe("PreviewTransport", () => {
     expect(el.playbackRate).toBeGreaterThan(1);
   });
 
+  it("a video stuck in 'seeking' still gets rate correction", async () => {
+    /* P6-R/R2 — run-23: an element whose seeking flag never cleared
+     * kept a ~8-frame lead all session long because the drift loop
+     * skipped it entirely. Rate correction now still applies (only
+     * the hard currentTime write stays gated on !seeking). */
+    const { tr, coord, rafQ } = rig(DETAIL(), null);
+    const el = vEl();
+    coord.video.set("c0", el);
+    coord.currentOps = [{
+      clipId: "c0", kind: "clip", frameIdx: 0,
+      winLo: 0, winHi: 1 / 24, seekS: 0.5 / 24,
+      matrix: [1, 0, 0, 1, 0, 0], fittedW: 0, fittedH: 0,
+      bx: 0, by: 0, opacity: 1,
+    }];
+    await tr.play(0);
+    el.seeking = true;                      // flag stuck — never cleared
+    el.currentTime = 0.75 / 24 + 7.6 / 24;  // the observed ~8-frame lead
+    const before = el.currentTime;
+    rafQ.pop()!();
+    expect(el.currentTime).toBe(before);    // no position write mid-seek
+    expect(el.playbackRate).toBeLessThan(1); // but the nudge did land
+  });
+
   it("a video inside the deadband restores rate 1.0", async () => {
     const { tr, coord, rafQ } = rig(DETAIL(), null);
     const el = vEl();
