@@ -29,6 +29,7 @@ import {
 import {
   NativeFrameSource, NativeSegmentFrameSource,
 } from "./nativeSource";
+import { nativeStats } from "./nativeSource";
 import { fitDims, programEnd, sourceMapping } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
 import {
@@ -149,6 +150,9 @@ export class PreviewCoordinator {
    * class) — escalation is sticky per source, never a hidden global
    * switch. */
   nativeMode: "off" | "prefer" | "assist" = "off";
+  /* One in-flight native delivery during playback — a second tick
+   * while it runs is an honest held frame, never a queue. */
+  private nativePlayPending = false;
   private srcSha = new Map<string, string>();
 
   constructor(private hooks: CoordinatorHooks = {}) {}
@@ -1187,6 +1191,22 @@ export class PreviewCoordinator {
       ?? this.liveDrawable(
         this.pool.peek(op.clipId)?.current() ?? null),
       this.canvas);
+    /* P6-N N3 — native playback delivery: each clock-advanced frame
+     * is fetched through the verified path, bounded to ONE in-flight
+     * delivery — a tick that lands while a decode is still running
+     * holds the last verified frame (the audio clock never waits;
+     * a held frame is an honest hold, never a substitution). */
+    if (this.nativeMode !== "off"
+        && ops.some((o) => o.kind === "clip"
+          && this.pool.peek(o.clipId) instanceof NativeFrameSource)) {
+      if (this.nativePlayPending) {
+        nativeStats.heldTicks++;   // clock advanced past an in-flight
+      } else {                     // decode — an honest held frame
+        this.nativePlayPending = true;
+        void this.requestFrame(n)
+          .finally(() => { this.nativePlayPending = false; });
+      }
+    }
     this.hooks.onPresented?.(n);
     return r.pending.length ? null : n;
   }

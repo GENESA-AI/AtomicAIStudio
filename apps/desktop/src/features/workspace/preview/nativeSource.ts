@@ -161,7 +161,7 @@ const CACHE_MAX_BYTES = 48 * 1024 * 1024;
 let nativeOwnerSeq = 0;
 /** Harness/verification counters — read via window.__p6native. */
 const stats = { requests: 0, delivered: 0, cancelled: 0,
-  failed: 0, bytes: 0, decodeMs: 0, sessions: 0 };
+  failed: 0, bytes: 0, decodeMs: 0, sessions: 0, heldTicks: 0 };
 if (typeof window !== "undefined") {
   (window as unknown as { __p6native?: typeof stats }).__p6native = stats;
 }
