@@ -34,6 +34,74 @@ const SEEK_TIMEOUT_MS = 2000;
  * [winLo, winHi) widened by half a frame to absorb clock jitter; the
  * window itself is frame-exact. */
 const VERIFY_SLACK_FRAMES = 0.5;
+/* P6-R — parked-element presentation pulse (see verifyPresentation):
+ * `seeked` on a paused element does NOT guarantee the compositor
+ * presents the new frame — run-24 showed rVFC pending ~30s until an
+ * unrelated play, the canvas painting the stale parked frame all
+ * along (cold-seek starvation 13-15s, boundary adoption gap). */
+const PRESENT_HINT_MS = 350;
+const REPARK_MS = 800;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** After `seeked` lands, await the presentation verify; if nothing
+ * presents within a bounded beat AND the element is parked (paused —
+ * a playing element presents on its own), pulse play→pause so the
+ * seeked frame really reaches the compositor. Run-25's rVFC trace
+ * showed the pulse must outlast the presentation itself: a parked
+ * element's first frame lands ~50-400ms after play(), and pausing
+ * earlier cancels it — the pending rVFC then sits queued 30-50s
+ * until the NEXT play. So the pulse waits for verifyP's own bound
+ * (the existing timeout), parks the element, then re-lands at the
+ * exact target (awaiting the re-seek's `seeked`) so the parked
+ * position AND the readable slot agree on the verified frame.
+ * onLate fires once if a frame still presents after everything
+ * settled. */
+async function verifyPresentation(
+  el: VFCVideo, verifyP: Promise<string | null>, targetS: number,
+  onLate: () => void,
+): Promise<string | null> {
+  const first = await Promise.race([
+    verifyP.then((v) => ({ done: true as const, v })),
+    sleep(PRESENT_HINT_MS).then(() => ({ done: false as const })),
+  ]);
+  if (first.done) return first.v;
+  if (el.paused && !el.ended) {
+    try {
+      /* The pulse must outlast the presentation itself: a parked
+       * element's first frame lands ~50-400ms after play(), and
+       * pausing earlier cancels it — run-25's rVFC trace showed a
+       * paused element's rVFC sitting queued 30-70s until the NEXT
+       * play. verifyP's own bound caps the pulse: one present at a
+       * near-stopped rate leaves the element inside the same frame
+       * (rate-1 overshoots the window by however long verify waits —
+       * the run-26 off-by-one). */
+      el.playbackRate = 0.0625;
+      const pp = el.play();
+      pp.catch(() => { /* play refused — element stays parked */ });
+      await verifyP;
+      try { el.pause(); } catch { /* */ }
+      try { el.playbackRate = 1; } catch { /* */ }
+      /* Restore the exact parked position — even a near-stopped
+       * pulse can drift across the frame edge while the verify
+       * waits, and drawImage reads the frame AT currentTime. The
+       * re-seek re-lands inside the just-presented frame so the
+       * readable slot keeps it (bounded: same-frame seeks land
+       * fast). */
+      try {
+        el.currentTime = targetS;
+        await Promise.race([
+          new Promise<void>((r) =>
+            el.addEventListener("seeked", () => r(), { once: true })),
+          sleep(REPARK_MS)]);
+      } catch { /* range ok */ }
+      if (typeof el.requestVideoFrameCallback === "function") {
+        el.requestVideoFrameCallback(() => onLate());
+      }
+    } catch { /* */ }
+  }
+  return verifyP;
+}
 
 type RVFCMeta = { mediaTime?: number; presentedFrames?: number };
 type VFCVideo = HTMLVideoElement & {
@@ -310,7 +378,8 @@ export class VideoFrameSource {
     }
     // Verification: the presented frame's mediaTime must sit inside
     // the expected window (widened by the declared slack).
-    const verifyFail = verifyP ? await verifyP
+    const verifyFail = verifyP
+      ? await verifyPresentation(el, verifyP, target, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {
@@ -566,7 +635,8 @@ export class SegmentFrameSource {
     if (!isCurrent(gen) || seq !== this.lastSeek) {
       return { ok: false, verified: false, reason: "superseded" };
     }
-    const verifyFail = verifyP ? await verifyP
+    const verifyFail = verifyP
+      ? await verifyPresentation(el, verifyP, target, late)
       : "requestVideoFrameCallback unavailable — frame identity unverified";
     const verified = verifyFail === null;
     if (!isCurrent(gen) || seq !== this.lastSeek) {
