@@ -54,11 +54,13 @@ const RATE_MIN = 0.8, RATE_MAX = 1.3;
 /* Starved-output recovery (P6-R/F11): a hidden playing element can
  * track the clock perfectly while presenting opaque-black output —
  * position steering cannot recover it. Consecutive 'black' probes
- * past BLACK_TICKS trigger a position re-write (a decode flush), at
- * most once per BLACK_RESEEK_S. Transient black during a fresh seek
- * resolves well inside the tick window. */
+ * past BLACK_TICKS trigger a bounded pause+play nudge (breaks the
+ * stall cycle without discarding queued decode — a currentTime
+ * re-write under starvation resets the pipeline and prolongs the
+ * blackout, run-33). Transient black during a fresh seek resolves
+ * well inside the tick window. */
 const BLACK_TICKS = 45;       // ~750ms at rAF cadence
-const BLACK_RESEEK_S = 2.0;
+const BLACK_NUDGE_S = 4.0;
 
 export interface TransportHooks {
   onSeek?: (frame: number) => void;
@@ -311,18 +313,24 @@ export class PreviewTransport {
   /** Starved-output recovery: sustained 'black' probes while playing
    * (run-32: element tracking the clock at 8.12→12.55s while the
    * canvas read all-dark ~4s — decode/GPU starvation presents opaque
-   * black, invisible to position steering). A currentTime re-write
-   * flushes the pipeline; bounded by tick count + a re-seek cooldown
-   * so the seek's own transient black cannot storm. */
+   * black, invisible to position steering). pause+play restarts the
+   * presentation cycle while keeping buffered work; a currentTime
+   * re-write was tried first and measurably prolonged the blackout
+   * (run-33: each re-seek reset the starved pipeline — 5.4s black vs
+   * ~1.1s unassisted). Bounded by tick count + cooldown so the
+   * nudge's own transient black cannot storm. */
   private blackRun = new WeakMap<HTMLVideoElement,
     { n: number; last: number }>();
-  private recoverBlack(el: HTMLVideoElement, writeS: number): void {
+  private recoverBlack(el: HTMLVideoElement): void {
     const st = this.blackRun.get(el) ?? { n: 0, last: 0 };
     st.n = probeFramePaint(el) === "black" ? st.n + 1 : 0;
     const now = this.now();
     if (st.n >= BLACK_TICKS && !el.seeking
-        && now - st.last > BLACK_RESEEK_S) {
-      try { el.currentTime = writeS; } catch { /* range ok */ }
+        && now - st.last > BLACK_NUDGE_S) {
+      try {
+        el.pause();
+        void el.play().catch(() => { /* keep-warm failed */ });
+      } catch { /* detached mid-nudge */ }
       st.last = now; st.n = 0;
     }
     this.blackRun.set(el, st);
@@ -350,7 +358,7 @@ export class PreviewTransport {
         } else {
           this.schedule(el, expect + lead);
         }
-        this.recoverBlack(el, expect + lead);
+        this.recoverBlack(el);
       }
       return; // the segment IS the composite — nothing else to correct
     }
@@ -381,7 +389,7 @@ export class PreviewTransport {
       } else {
         this.schedule(el, expect + lead);
       }
-      this.recoverBlack(el, expect + lead);
+      this.recoverBlack(el);
     }
   }
 
