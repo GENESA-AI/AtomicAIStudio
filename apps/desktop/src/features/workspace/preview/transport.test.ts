@@ -123,6 +123,31 @@ describe("PreviewTransport", () => {
     expect(tr.positionS()).toBe(2);
   });
 
+  it("re-anchors after the audio await — a still-starting engine "
+      + "leaves no wall-clock overshoot in the position or the seed",
+    async () => {
+    /* P6-R/R2 — eng.load's wall time must not leak into the
+     * transport position: when the race resolves before the engine
+     * is actually playing, positionS() would otherwise run
+     * baseS + load-window ahead of the audio clock that lands
+     * moments later, and elements seeded from it sit that far ahead
+     * of every frame they should present (the run-16/23 presented-
+     * lead signature). Re-anchoring after the await keeps the
+     * monotonic fallback continuous with the audio start. */
+    const eng = new FakeEngine();
+    const r = rig(DETAIL(), eng);
+    eng.load = async () => { r.advance(1.4); };
+    eng.play = async (s: number) => {
+      eng.calls.push(`play:${s}`); eng.state = "ready";
+    };
+    await r.tr.play(24);
+    expect(r.tr.positionS()).toBeCloseTo(1.0, 9);
+    /* when the engine flips to playing it starts near baseS — the
+     * audio clock then continues the same position, no snap-back. */
+    eng.tlS = 1.0; eng.state = "playing";
+    expect(r.tr.positionS()).toBeCloseTo(1.0, 9);
+  });
+
   it("falls back to the monotonic clock on silent timelines", async () => {
     const { tr, engine, advance } = rig(DETAIL(), new FakeEngine());
     engine!.state = "ready"; // engine exists but isn't playing

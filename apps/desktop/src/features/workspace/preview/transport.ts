@@ -317,6 +317,18 @@ export class PreviewTransport {
           new Promise<void>((r) => setTimeout(r, 4000))]);
       } catch { /* audio-less ok — monotonic clock is the fallback */ }
     }
+    /* P6-R/R2 — re-anchor to the settled clock. During eng.load the
+     * anchor's wall clock ran ahead of the audio start; when audio
+     * lands, positionS() flips to eng.positionS() and snaps BACK by
+     * the load window — elements seeded from the pre-snap wall clock
+     * then sit load-duration ahead of the real clock (the run-16/23
+     * presented-lead signature). Re-anchoring here keeps the
+     * monotonic fallback continuous with the audio position (or the
+     * frozen base when audio never started), so the seed below maps
+     * the same position the clock will actually present. */
+    this.baseS = eng && eng.state === "playing"
+      ? eng.positionS() : this.baseS;
+    this.anchorS = this.now();
     // Videos under the playhead begin playing from their mapped
     // point — or the covering segment plays the whole composite.
     // play() is keep-warm, never awaited: a pending media promise
