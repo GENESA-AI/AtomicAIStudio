@@ -260,6 +260,14 @@ describe("PreviewTransport", () => {
       .toEqual([`aud:${20 / 24}`]);
   });
 
+  it("a landed paused seek prewarms the bounded horizon", async () => {
+    /* P6-R/R3 — once the frame is verified, the neighborhood warms
+     * while the user inspects; a superseded seek warms nothing. */
+    const { tr, coord } = rig(DETAIL(), null);
+    await tr.seek(30);
+    expect(coord.prewarmed).toEqual([[30, 288]]);
+  });
+
   it("drift correction re-seeks an off-window video element", async () => {
     const { tr, coord, rafQ } = rig(DETAIL(), null);
     const el = vEl();

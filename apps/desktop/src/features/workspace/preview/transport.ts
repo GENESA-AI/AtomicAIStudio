@@ -471,6 +471,14 @@ export class PreviewTransport {
     if (superseded()) return;
     await this.coord.requestFrame(f);
     this.hooks.onSeek?.(f);
+    /* P6-R/R3 — once the landed frame is verified, warm the bounded
+     * horizon around it while the user inspects: the next seek or
+     * the start of playback reuses a prepared source instead of a
+     * cold metadata+seek chain. Caps stay the pool's — a full pool
+     * simply skips. */
+    if (this._state !== "playing" && !superseded()) {
+      this.coord.prewarmAhead(f, PREWARM_HORIZON_FRAMES);
+    }
   }
 
   /** Frame-step (paused semantics) — verified decoded frame, silent. */
