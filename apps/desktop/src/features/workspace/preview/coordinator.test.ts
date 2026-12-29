@@ -20,6 +20,9 @@ const st = vi.hoisted(() => ({
   disposed: 0,
   gate: null as Promise<void> | null,
   verifiedFlag: true,
+  /* R1-B — injectable paint-probe result for the segment fakes. */
+  probe: "painted" as "painted" | "blank" | "notready",
+  probeById: {} as Record<string, "painted" | "blank" | "notready">,
 }));
 
 vi.mock("./frameSource", async (importOriginal) => {
@@ -43,6 +46,7 @@ vi.mock("./frameSource", async (importOriginal) => {
     warm(t: number) { st.warmed.push(["video", this.assetId, t]); }
     current() { return { draw: {} as CanvasImageSource, w: 640, h: 360 }; }
     element() { return null; }
+    paintProbe() { return st.probe; }
     dispose() { st.disposed++; }
   }
   class FakeImage {
@@ -62,7 +66,7 @@ vi.mock("./frameSource", async (importOriginal) => {
    * repaint tests drive; frameAt records the decode request. */
   class FakeSegment {
     el: { videoWidth?: number; videoHeight?: number;
-          currentTime: number } | null = null;
+          currentTime: number; paused?: boolean } | null = null;
     constructor(
       readonly projectId: string, readonly timelineId: string,
       readonly rowId: string, readonly startFrame: number,
@@ -85,6 +89,7 @@ vi.mock("./frameSource", async (importOriginal) => {
         : null;
     }
     element() { return this.el; }
+    paintProbe() { return st.probeById[this.rowId] ?? st.probe; }
     dispose() { st.disposed++; }
   }
   return { ...m,
@@ -169,7 +174,8 @@ const defer = () => {
 beforeEach(() => {
   st.frames.length = 0; st.warmed.length = 0;
   st.disposed = 0; st.gate = null;
-  st.verifiedFlag = true;
+  st.verifiedFlag = true; st.probe = "painted";
+  st.probeById = {};
   apiFetch.mockReset();
   apiFetch.mockResolvedValue({ items: [ASSET()], total: 1 });
   // P-5 — default: no coverage map → the legacy P-4 path applies
@@ -353,6 +359,48 @@ describe("PreviewCoordinator", () => {
     expect(c.repaintPresented(11)).toBe(11);
     expect(presented).toEqual([12, 11]);
   });
+
+  it("R1-B — a playing element that presents but never paints is excluded after a bounded miss window", async () => {
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setRenderedMode(true);
+    await c.refreshSegments([SEG()]);
+    const src = (c as unknown as {
+      segSources: { get(id: string): { el: unknown } };
+    }).segSources.get("seg1");
+    (src as { el: unknown }).el = {
+      videoWidth: 640, videoHeight: 360,
+      currentTime: 10 / 24, paused: false };
+    st.probe = "blank";
+    /* The drawable still paints during the miss window (a bounded
+     * grace, not an unbounded loop) — the 6th consecutive blank
+     * probe excludes the row. */
+    for (let i = 0; i < 5; i++) {
+      expect(c.repaintPresented(10)).toBe(10);
+    }
+    expect(c.segmentFor(10)?.id).toBe("seg1");
+    expect(c.repaintPresented(10)).toBeNull();
+    expect(c.segmentFor(10)).toBeNull();
+    /* Exclusion sticks for the session — the broken row is never
+     * re-adopted (bounded recovery, not a retry loop). */
+    st.probe = "painted";
+    expect(c.segmentFor(10)).toBeNull();
+    expect(c.repaintPresented(10)).toBeNull();
+  });
+
+  it("R1-B — a verified seek whose bitmap never lands excludes the row; honest unavailable replaces silent black", async () => {
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setRenderedMode(true);
+    await c.refreshSegments([SEG()]);
+    st.probe = "blank";
+    // frameAt resolves ok+verified, then the probe shows the element
+    // never delivers a readable frame — excluded, and the composite
+    // path declares the required representation unavailable.
+    expect(await c.requestFrame(10)).toBe(10);
+    expect(c.segmentFor(10)).toBeNull();
+    expect(c.fidelity).toBe("unavailable — requires rendered preview");
+  });
 });
 
 /* ── P-5 — unified hybrid decisions through the coordinator ─────── */
@@ -418,6 +466,28 @@ describe("P-5 — hybrid coverage decisions", () => {
     expect(await c.requestFrame(10)).toBe(10);
     expect(st.frames).toContainEqual({ clipKind: "segment", idx: 10 });
     expect(c.fidelity).toBe("rendered segment — engine-qualified");
+  });
+
+  it("R1-B — a verified-but-nonpainting bound-profile cover falls back to the alternate-profile row", async () => {
+    fetchCoverage.mockResolvedValue(COV([IV({ rendered: "ready" })]));
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    const s1 = SEG({ id: "seg-hi", profile: "p720",
+      file_url: "/api/projects/p/timelines/t/preview-segments/seg-hi/file" });
+    const s2 = SEG({ id: "seg-lo", profile: "p540",
+      file_url: "/api/projects/p/timelines/t/preview-segments/seg-lo/file" });
+    await c.refreshSegments([s1, s2]);
+    /* The p720 row's verified frame never reaches the canvas — the
+     * coordinator excludes it and serves the p540 cover of the same
+     * span (the profile contract relaxes ONLY for a presentation-
+     * broken row, never for a missing one). */
+    st.probeById = { "seg-hi": "blank" };
+    expect(c.segmentFor(10)?.id).toBe("seg-hi");
+    expect(await c.requestFrame(10)).toBe(10);
+    expect(c.segmentFor(10)?.id).toBe("seg-lo");
+    expect(c.fidelity).toBe("rendered segment — engine-qualified");
+    // and the exclusion holds — no re-adoption of the broken row
+    expect(c.segmentFor(10)?.id).toBe("seg-lo");
   });
 
   it("auto: rendered-required coverage appears after a refresh — the latch upgrades immediately", async () => {

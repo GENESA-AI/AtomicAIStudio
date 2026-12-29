@@ -102,6 +102,20 @@ export class PreviewCoordinator {
     4, (id) => this.makeSegSource(id));
   /** Presented drawable of the segment currently painting, if any. */
   private segDrawable: Drawable | null = null;
+  /* R1-B — verified presentation: a segment element can present to
+   * the compositor (rVFC advancing, readyState 4, currentTime in
+   * sync) while its drawImage bitmap stays transparent — the run-16
+   * F11 signature. Such a row is presentation-broken for this
+   * session: it is excluded from coverage selection (an alternate
+   * verified representation — another profile's covering row, or the
+   * honest unavailable/composite surface — must serve instead), its
+   * source disposed, and never silently painted black. The set is
+   * bounded by the segment row count and cleared whenever rows are
+   * re-fetched or the quality/mode selection changes. */
+  private segExcluded = new Set<string>();
+  private segPaintMiss = 0;
+  private segPaintMissId: string | null = null;
+  private static readonly SEG_PAINT_MISS_LIMIT = 6;
   /** Canonical source geometry per clip (original probe dims) — the
    * transform contract NEVER uses decoded proxy dims (Package C: the
    * proxy representation must not change anchor/fit/framing). */
@@ -193,13 +207,22 @@ export class PreviewCoordinator {
    * unified mode. With a loaded coverage map this is the latched
    * deterministic rule; without it, the legacy P-4 semantics apply
    * (explicit rendered toggle → covering segment, else composite). */
+  /** R1-B — segment rows minus the presentation-broken exclusions;
+   * every coverage lookup runs through this so a failed-presenting
+   * row can never be re-adopted. */
+  private liveSegments(): PreviewSegment[] {
+    return this.segExcluded.size === 0 ? this.segments
+      : this.segments.filter((r) => !this.segExcluded.has(r.id));
+  }
+
   private decisionFor(n: number): SourceDecision {
     if (this.coverage) {
       return this.latch.resolve(
         this.coverage.intervals, n, this.hybridMode);
     }
     if (this.renderedMode) {
-      const seg = coveringSegment(this.segments, n, this.segmentProfile);
+      const seg = coveringSegment(this.liveSegments(), n,
+        this.segmentProfile);
       if (seg) {
         return { source: "rendered", reason: "rendered mode" };
       }
@@ -219,6 +242,9 @@ export class PreviewCoordinator {
     this.gen++;
     this.segSources.disposeAll();
     this.segDrawable = null;
+    this.segExcluded.clear();
+    this.segPaintMiss = 0;
+    this.segPaintMissId = null;
     this.refreshDiagnostics();
   }
 
@@ -236,10 +262,27 @@ export class PreviewCoordinator {
   /** The ready segment serving absolute tl frame `n` under the
    * decided source — null unless the selection resolved to
    * `rendered` (legacy path: rendered mode + covering segment). */
+  /** R1-B — the serving cover for `n`: the bound-profile pick, then
+   * an any-profile fallback ONLY when the bound-profile cover was
+   * excluded as presentation-broken. A simply-missing profile row
+   * still never substitutes (the quality contract stands). */
+  private servingSegment(n: number): PreviewSegment | null {
+    const rows = this.liveSegments();
+    const prof = this.coverage ? this.effProfile() : this.segmentProfile;
+    let seg = coveringSegment(rows, n, prof);
+    if (!seg && this.coverage) {
+      const broken = this.segments.some((r) =>
+        this.segExcluded.has(r.id)
+        && r.start_frame <= n && n < r.end_frame
+        && r.profile === this.effProfile());
+      if (broken) seg = coveringSegment(rows, n, null);
+    }
+    return seg;
+  }
+
   segmentFor(n: number): PreviewSegment | null {
     if (this.decisionFor(n).source !== "rendered") return null;
-    return coveringSegment(this.segments, n,
-      this.coverage ? this.effProfile() : this.segmentProfile);
+    return this.servingSegment(n);
   }
 
   /** P-4/P-5 — toggle rendered-segment mode (legacy surface maps to
@@ -263,6 +306,9 @@ export class PreviewCoordinator {
     this.gen++;
     this.segSources.disposeAll();
     this.segDrawable = null;
+    this.segExcluded.clear();
+    this.segPaintMiss = 0;
+    this.segPaintMissId = null;
     this.refreshDiagnostics();
   }
 
@@ -459,6 +505,9 @@ export class PreviewCoordinator {
       this.gen++;
       this.segSources.disposeAll();
       this.segDrawable = null;
+      this.segExcluded.clear();
+      this.segPaintMiss = 0;
+      this.segPaintMissId = null;
     }
     this.refreshDiagnostics();
   }
@@ -654,6 +703,9 @@ export class PreviewCoordinator {
       if (!this.isAttachCurrent(g)) return;
       this.proxies = px.proxies ?? [];
       this.segments = sg.segments ?? [];
+      this.segExcluded.clear();
+      this.segPaintMiss = 0;
+      this.segPaintMissId = null;
       this.coverage = cov;
       const assets: Record<string, Asset> = {};
       this.assetsMeta = {};
@@ -732,11 +784,15 @@ export class PreviewCoordinator {
     // the engine's composite paints directly (verified presented-
     // frame identity); per-clip ops never run on covered frames.
     const decision = this.decisionFor(n);
-    const seg = decision.source === "rendered"
-      ? coveringSegment(this.segments, n,
-          this.coverage ? this.effProfile() : this.segmentProfile)
+    /* R1-B — the serving cover, with bounded recovery: a verified
+     * element whose presented frame never reaches the canvas bitmap
+     * (probe 'blank') is presentation-broken — exclude the row and
+     * retry the next covering row (bounded: each exclusion is once
+     * and permanent for the session, so the loop cannot cycle). */
+    let seg = decision.source === "rendered"
+      ? this.servingSegment(n)
       : null;
-    if (seg) {
+    while (seg) {
       const ssrc = this.segSources.get(seg.id);
       /* Slow `seeked` landings still repaint — the element's real
        * presented frame must reach the canvas once it exists. */
@@ -760,6 +816,17 @@ export class PreviewCoordinator {
         this.hooks.onDiagnostics?.(this.diagnostics);
         return null;
       }
+      if (res.verified === true && ssrc.paintProbe() === "blank") {
+        this.diagnostics.push(
+          `segment ${seg.id.slice(-6)} presents but its frame never`
+          + " reaches the canvas — excluding this element");
+        this.hooks.onDiagnostics?.(this.diagnostics);
+        this.segExcluded.add(seg.id);
+        this.segSources.remove(seg.id);
+        this.segDrawable = null;
+        seg = this.servingSegment(n);
+        continue;
+      }
       if (res.verified === false) {
         this.setFidelity(
           "rendered segment — engine-qualified (unverified frame mapping)");
@@ -780,7 +847,12 @@ export class PreviewCoordinator {
     // the honest mark). Otherwise restore the interactive label
     // (a rendered/unavailable claim must not linger on composited
     // frames).
-    if (decision.source === "unavailable") {
+    if (decision.source === "unavailable"
+        || decision.source === "rendered") {
+      /* 'rendered' with no serving cover means every covering row
+       * was excluded as presentation-broken — the composite still
+       * paints its decodable content but the required representation
+       * is honestly declared unavailable, never silently swapped. */
       this.setFidelity("unavailable — requires rendered preview");
     } else {
       this.setFidelity(ad.hasVisual
@@ -880,6 +952,37 @@ export class PreviewCoordinator {
       if (!d || dead) return null;
       this.segDrawable = d;
       this.drawSegment(d);
+      /* R1-B — verified presentation while playing: an element that
+       * presents to the compositor but never delivers a readable
+       * bitmap is presentation-broken — after a bounded miss window,
+       * exclude its row so the alternate verified cover (or the
+       * honest fallback) serves instead. Bounded: each row excludes
+       * once and stays excluded for the session. */
+      if (fresh && src instanceof SegmentFrameSource) {
+        const el = src.element();
+        if (el && !el.paused) {
+          if (this.segPaintMissId !== seg.id) {
+            this.segPaintMiss = 0;
+            this.segPaintMissId = seg.id;
+          }
+          const p = src.paintProbe();
+          if (p === "painted") {
+            this.segPaintMiss = 0;
+          } else if (p === "blank"
+              && ++this.segPaintMiss
+                  >= PreviewCoordinator.SEG_PAINT_MISS_LIMIT) {
+            this.diagnostics.push(
+              `segment ${seg.id.slice(-6)} presents but never paints`
+              + " — excluding this element");
+            this.hooks.onDiagnostics?.(this.diagnostics);
+            this.segExcluded.add(seg.id);
+            this.segSources.remove(seg.id);
+            this.segDrawable = null;
+            this.segPaintMiss = 0;
+            return null;
+          }
+        }
+      }
       /* A held paint across a decode gap is not a fresh presentation
        * of n — report the element's actual presented index, never the
        * requested one, and claim nothing when the paint was held. */
@@ -897,7 +1000,11 @@ export class PreviewCoordinator {
     // playback too: an unavailable interval must not keep showing a
     // prior 'interactive — approximate' claim.
     const repaintDecision = this.decisionFor(n);
-    if (repaintDecision.source === "unavailable") {
+    if (repaintDecision.source === "unavailable"
+        || repaintDecision.source === "rendered") {
+      /* Same honesty rule as requestFrame — a rendered-required span
+       * whose covers were all excluded declares the requirement
+       * unavailable; the composite still paints decodable content. */
       this.setFidelity("unavailable — requires rendered preview");
     } else {
       this.setFidelity(ad.hasVisual
@@ -950,13 +1057,13 @@ export class PreviewCoordinator {
             reason: `frame ${m} is outside the visual program` };
       }
       if (this.renderedMode) {
-        const s = coveringSegment(this.segments, m,
+        const s = coveringSegment(this.liveSegments(), m,
           this.segmentProfile);
         if (s) return { source: "rendered", reason: "rendered mode" };
       }
       return { source: "original", reason: "interactive composite" };
     };
-    for (const row of this.segments) {
+    for (const row of this.liveSegments()) {
       if (row.start_frame <= n || row.start_frame > n + horizonF
           || decidePure(row.start_frame).source !== "rendered") {
         continue;
@@ -1097,6 +1204,9 @@ export class PreviewCoordinator {
     this.segments = [];
     this.segSources.disposeAll();
     this.segDrawable = null;
+    this.segExcluded.clear();
+    this.segPaintMiss = 0;
+    this.segPaintMissId = null;
     this.issuedPrefetch.clear();
     this.issuedJobs.clear();
     this.renderedMode = false;

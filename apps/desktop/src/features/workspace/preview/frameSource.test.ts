@@ -12,7 +12,7 @@ vi.mock("../../../api/client", () => ({
 }));
 
 import {
-  SegmentFrameSource, SourcePool, VideoFrameSource,
+  ImageFrameSource, SegmentFrameSource, SourcePool, VideoFrameSource,
 } from "./frameSource";
 
 interface FakeEl {
@@ -281,5 +281,58 @@ describe("dispose-during-prepare (E2)", () => {
     src.warm(2.0);
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelectorAll("video").length).toBe(before);
+  });
+});
+
+/* P6-R R1-A — deterministic lifecycle/ownership surface: one pooled
+ * identity = one owning generation, monotonic tokens, terminal
+ * states that never resurrect. R1-B — the paint probe never reports
+ * 'painted' for an element the DOM doesn't own. */
+describe("R1-A/R1-B — lifecycle surface and presentation probe", () => {
+  it("requested → preparing → disposed under a mid-prepare dispose",
+    async () => {
+      const src = new VideoFrameSource("p1", "a-lc", 24, 1);
+      expect(src.lifecycle).toBe("requested");
+      const p = src.prepare();
+      expect(src.lifecycle).toBe("preparing");
+      src.dispose();
+      expect(src.lifecycle).toBe("disposed");
+      await expect(p).rejects.toThrow(/disposed/);
+      expect(src.lifecycle).toBe("disposed");
+      /* no resurrection — a disposed source stays terminal */
+      await expect(src.prepare()).rejects.toThrow(/disposed/);
+      expect(src.lifecycle).toBe("disposed");
+    });
+
+  it("a ready element reports retained/active by its play state", () => {
+    const { src, el } = makeVideo();
+    (src as unknown as { settled: unknown }).settled = "ready";
+    expect(src.lifecycle).toBe("retained");      // paused
+    el.paused = false;
+    expect(src.lifecycle).toBe("active");
+  });
+
+  it("ownership tokens are monotonic — each pooled identity is a fresh generation", () => {
+    const a = new VideoFrameSource("p1", "a-o1", 24, 1);
+    const b = new VideoFrameSource("p1", "a-o2", 24, 1);
+    const s = new SegmentFrameSource("p1", "t", "s1", 0, 24, 1);
+    const i = new ImageFrameSource("p1", "a-o3");
+    expect(b.owner).toBeGreaterThan(a.owner);
+    expect(s.owner).toBeGreaterThan(b.owner);
+    expect(i.owner).toBeGreaterThan(s.owner);
+  });
+
+  it("ImageFrameSource lifecycle: requested → disposed", () => {
+    const img = new ImageFrameSource("p1", "a-img");
+    expect(img.lifecycle).toBe("requested");
+    img.dispose();
+    expect(img.lifecycle).toBe("disposed");
+  });
+
+  it("paintProbe is 'notready' for a detached element — an element the DOM doesn't own is never 'painted'", () => {
+    const { src } = makeVideo();
+    expect(src.paintProbe()).toBe("notready");
+    const { src: s } = makeSeg();
+    expect(s.paintProbe()).toBe("notready");
   });
 });

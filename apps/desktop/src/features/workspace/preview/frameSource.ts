@@ -45,11 +45,68 @@ export const rvfcSupported = (): boolean =>
   && typeof (HTMLVideoElement.prototype as VFCVideo)
     .requestVideoFrameCallback === "function";
 
+/* R1-B — verified presentation probe. A synchronous drawImage into a
+ * scratch canvas distinguishes "presenting to the compositor but the
+ * readable frame never lands" (a fully TRANSPARENT draw — alpha 0)
+ * from a genuinely black decoded frame (opaque alpha). Run 16 showed
+ * a segment element RUNNING in-sync at readyState 4 whose drawImage
+ * produced pure transparent-black — a compositor event alone is not
+ * evidence the frame reaches the canvas bitmap. The draw itself is
+ * also the cheapest decode nudge Chromium exposes: it requests the
+ * element's current frame synchronously, so a post-seek probe helps
+ * populate the readable-frame slot ahead of the real adoption. */
+export type PaintProbe = "painted" | "blank" | "notready";
+
+const PROBE_W = 8, PROBE_H = 4;
+let probeCanvas: HTMLCanvasElement | null = null;
+
+export function probeFramePaint(el: HTMLVideoElement | null): PaintProbe {
+  if (!el || !el.isConnected || el.readyState < 2
+      || el.videoWidth <= 0) {
+    return "notready";
+  }
+  try {
+    probeCanvas ??= document.createElement("canvas");
+    probeCanvas.width = PROBE_W;
+    probeCanvas.height = PROBE_H;
+    const ctx = probeCanvas.getContext(
+      "2d", { willReadFrequently: true });
+    if (!ctx) return "notready";
+    ctx.clearRect(0, 0, PROBE_W, PROBE_H);
+    ctx.drawImage(el, 0, 0, el.videoWidth, el.videoHeight,
+      0, 0, PROBE_W, PROBE_H);
+    const d = ctx.getImageData(0, 0, PROBE_W, PROBE_H).data;
+    for (let i = 3; i < d.length; i += 4) {
+      if (d[i] > 0) return "painted";
+    }
+    return "blank";
+  } catch {
+    return "notready";
+  }
+}
+
+/* R1-A — deterministic source lifecycle surface. Names follow the
+ * architecture contract: a pooled source moves requested → preparing
+ * → ready → active/retained → disposed (failed terminal). One pooled
+ * identity = one owning source object; `owner` is a monotonic token
+ * so stale asynchronous callbacks can be tied to the owning
+ * generation rather than a bare element reference. */
+export type SourceLifecycle =
+  "requested" | "preparing" | "ready" | "active" | "retained"
+  | "disposed" | "failed";
+
+let sourceOwnerSeq = 0;
+
 export class VideoFrameSource {
   private el: VFCVideo | null = null;
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
   private lastSeek = 0;
+  /** R1-A — monotonic ownership token: one pooled identity = one
+   * owning source generation; stale callbacks key on the object,
+   * never on a bare element. */
+  readonly owner = ++sourceOwnerSeq;
+  private settled: "ready" | "failed" | null = null;
   /** Did the last seek complete inside its verified window? */
   verified = false;
   /** Set by the owner: invoked when a seek that outlived the fast-
@@ -137,8 +194,28 @@ export class VideoFrameSource {
         throw new Error("source disposed during prepare");
       }
     })();
+    this.readyP.then(
+      () => { this.settled = "ready"; },
+      () => { this.settled = "failed"; });
     return this.readyP;
   }
+
+  /** R1-A — deterministic lifecycle surface (see SourceLifecycle). */
+  get lifecycle(): SourceLifecycle {
+    if (this.dead) return "disposed";
+    if (this.settled === "failed") return "failed";
+    if (this.settled !== "ready") {
+      return this.readyP ? "preparing" : "requested";
+    }
+    const el = this.el;
+    if (!el) return "requested";
+    return el.paused ? "retained" : "active";
+  }
+
+  /** R1-B — does the element's presented frame reach a canvas bitmap?
+   * 'blank' = presents to the compositor but drawImage reads fully
+   * transparent — the F11 signature. */
+  paintProbe(): PaintProbe { return probeFramePaint(this.el); }
 
   /** Seeks on this element serialize — concurrent callers supersede
    * each other at the gate but never interleave `currentTime` writes
@@ -277,6 +354,14 @@ export class VideoFrameSource {
         if (this.dead || this.warmedTo !== targetS
             || this.lastSeek !== seq) return;
         try { el.currentTime = targetS; } catch { /* range ok */ }
+        /* R1-B — after the warm seek lands, force one synchronous
+         * draw so the element's readable-frame slot actually
+         * populates: a parked element whose currentTime was set
+         * lazily can otherwise still present a transparent bitmap
+         * when the boundary adopts it. */
+        el.addEventListener("seeked", () => {
+          if (!this.dead) probeFramePaint(el);
+        }, { once: true });
       });
     }).catch(() => { this.warmedTo = Number.NaN; });
   }
@@ -314,6 +399,9 @@ export class SegmentFrameSource {
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
   private lastSeek = 0;
+  /** R1-A — monotonic ownership token (see VideoFrameSource). */
+  readonly owner = ++sourceOwnerSeq;
+  private settled: "ready" | "failed" | null = null;
   /** Same dispose-during-prepare guard as VideoFrameSource — a late
    * finish must not append a zombie element sharing the testid. */
   private dead = false;
@@ -373,8 +461,26 @@ export class SegmentFrameSource {
         throw new Error("source disposed during prepare");
       }
     })();
+    this.readyP.then(
+      () => { this.settled = "ready"; },
+      () => { this.settled = "failed"; });
     return this.readyP;
   }
+
+  /** R1-A — deterministic lifecycle surface (see SourceLifecycle). */
+  get lifecycle(): SourceLifecycle {
+    if (this.dead) return "disposed";
+    if (this.settled === "failed") return "failed";
+    if (this.settled !== "ready") {
+      return this.readyP ? "preparing" : "requested";
+    }
+    const el = this.el;
+    if (!el) return "requested";
+    return el.paused ? "retained" : "active";
+  }
+
+  /** R1-B — segment presentation probe (see VideoFrameSource). */
+  paintProbe(): PaintProbe { return probeFramePaint(this.el); }
 
   private seekTail: Promise<unknown> = Promise.resolve();
 
@@ -497,6 +603,11 @@ export class SegmentFrameSource {
          * element back to the segment start mid-playback. */
         if (this.dead || this.lastSeek !== seq) return;
         try { el.currentTime = t; } catch { /* range ok */ }
+        /* R1-B — force the readable frame to populate after the
+         * warm seek lands (see VideoFrameSource.warm). */
+        el.addEventListener("seeked", () => {
+          if (!this.dead) probeFramePaint(el);
+        }, { once: true });
       });
     }).catch(() => { this.warmed = false; });
   }
@@ -524,6 +635,9 @@ export class ImageFrameSource {
   private img: HTMLImageElement | null = null;
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
+  /** R1-A — monotonic ownership token (see VideoFrameSource). */
+  readonly owner = ++sourceOwnerSeq;
+  private settled: "ready" | "failed" | null = null;
   /** Same dispose-during-prepare guard as the video sources. */
   private dead = false;
   /** Images never seek — declared so the pool's union type carries
@@ -559,7 +673,18 @@ export class ImageFrameSource {
         throw new Error("source disposed during prepare");
       }
     })();
+    this.readyP.then(
+      () => { this.settled = "ready"; },
+      () => { this.settled = "failed"; });
     return this.readyP;
+  }
+
+  /** R1-A — deterministic lifecycle surface (see SourceLifecycle). */
+  get lifecycle(): SourceLifecycle {
+    if (this.dead) return "disposed";
+    if (this.settled === "failed") return "failed";
+    return this.settled === "ready" ? "ready"
+      : this.readyP ? "preparing" : "requested";
   }
 
   async frameAt(
