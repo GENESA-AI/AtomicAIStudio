@@ -124,6 +124,22 @@ export class PreviewTransport {
     return Math.floor(this.positionS() * this.fps());
   }
 
+  /** Seed authority: the frame an element should start FROM. While
+   * the audio engine is still starting, positionS() runs on the
+   * wall-clock anchor and advances past the media's real start —
+   * seeding from frame() plants elements load-duration AHEAD, and
+   * when the engine lands the clock snaps back but the seeded media
+   * position does not (runs 24/28/29/30: ~30-frame presented leads
+   * at startup). The seed reads the last ANCHORED position instead —
+   * a late-landing engine leaves the element trailing by that gap,
+   * which the presented loop converges upward within a beat. */
+  private seedFrame(): number {
+    const eng = this.getEngine();
+    const s = eng && eng.state === "playing"
+      ? eng.positionS() : this.baseS;
+    return Math.floor(s * this.fps());
+  }
+
   private tick = () => {
     if (this.disposed) return;
     const end = this.end();
@@ -223,7 +239,7 @@ export class PreviewTransport {
       if (this._state !== "playing") return;
       /* The decode resolved some time after the request — seed at the
        * LIVE clock + present lead, not the stale request frame. */
-      const nNow = this.frame(), lead = this.leadS();
+      const nNow = this.seedFrame(), lead = this.leadS();
       for (const op of this.coord.currentOps) {
         if (op.kind !== "clip") continue;
         const el = this.coord.videoEl(op.clipId);
@@ -383,7 +399,7 @@ export class PreviewTransport {
     /* Seed positions from the LIVE clock + present lead — audio has
      * already advanced past f by the async setup, so seeding at the
      * request frame would start every element trailing it. */
-    const n0 = this.frame();
+    const n0 = this.seedFrame();
     const lead = this.leadS();
     const segRow = this.coord.segmentRowFor(n0);
     if (segRow) {

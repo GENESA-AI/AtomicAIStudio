@@ -106,19 +106,31 @@ export function TimelineEditor({ detail, active, busy, onRun, onRemoveClip }: {
     () => useApp.getState().editFrame);
   const [selClipId, setSelClipId] = useState<string | null>(
     () => useApp.getState().editClipId);
+  /* P6-R/R2 — publish suppression while the shared frame is ARRIVING:
+   * under a transport-driven playhead the store ticks at 24 Hz and the
+   * mirror effect lands a commit late; publishing playheadF back at
+   * that point REGRESSES the store (editFrame already advanced) and
+   * the regression feeds the mirror again — an endless ping-pong the
+   * depth cap eventually kills (run-30 crash at ~31s). While external
+   * writes keep landing the transport owns the head, so the publish
+   * stays closed; ~150ms after the last external write (paused or a
+   * settled scrub) the local head publishes again. */
+  const lastMirrorAt = useRef(0);
   useEffect(() => {
-    /* Guarded publish — only write the store on genuine divergence:
-     * under a transport-driven playhead the shared value ticks every
-     * frame, and an unguarded echo can ping-pong into a nested-update
-     * loop (React's maximum-update-depth guard). */
-    if (useApp.getState().editFrame !== playheadF)
+    if (useApp.getState().editFrame !== playheadF
+        && performance.now() - lastMirrorAt.current > 150) {
       useApp.getState().setEditFrame(playheadF);
+    }
   }, [playheadF]);
   // P1-I12 — external writers (the preview transport) also move the
   // shared playhead; mirror it back so the ruler stays authoritative.
   const sharedFrame = useApp((s) => s.editFrame);
   useEffect(() => {
-    setPlayheadF((cur) => (cur === sharedFrame ? cur : sharedFrame));
+    setPlayheadF((cur) => {
+      if (cur === sharedFrame) return cur;
+      lastMirrorAt.current = performance.now();
+      return sharedFrame;
+    });
   }, [sharedFrame]);
   useEffect(() => {
     useApp.getState().selectEditClip(selClipId);
