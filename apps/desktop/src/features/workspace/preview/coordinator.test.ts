@@ -642,6 +642,70 @@ describe("prewarmAhead — bounded source preparation", () => {
     expect(st.warmed).toHaveLength(1);
   });
 
+  it("a future clip warms at its ENTRY position, not the horizon "
+    + "frame — the boundary seek must not re-travel", async () => {
+    const c = new PreviewCoordinator();
+    const d = DETAIL({ clips: [
+      CLIP("c0", { out_frame: 72, src_frames: 72 }),
+      CLIP("c1", { start_frames: 72, in_frame: 12,
+        out_frame: 72, src_frames: 72 }),
+    ] });
+    await c.attach(recCtx(), d, "p");
+    c.prewarmAhead(24, 48);            // horizon = c1's first frame
+    // c1 enters at src frame 12 → mid-frame seek target 12.5/24.
+    expect(st.warmed).toEqual([["video", "a", 12.5 / 24]]);
+  });
+
+  it("segment prewarm evicts a strictly-past row at cap, never a "
+    + "live or future one", async () => {
+    const c = new PreviewCoordinator();
+    await c.attach(recCtx(), DETAIL(), "p");
+    c.setRenderedMode(true);
+    const rows = [40, 80, 120, 160].map((s, i) =>
+      SEG({ id: `s${i}`, start_frame: s, end_frame: s + 40 }));
+    rows.push(SEG({ id: "s4", start_frame: 500, end_frame: 540 }));
+    await c.refreshSegments(rows);
+    // Fill all four seg slots: each call warms the next future row.
+    for (const r of rows.slice(0, 4)) {
+      c.prewarmAhead(r.start_frame - 24, 48);
+    }
+    const seg = (c as unknown as {
+      segSources: { peek(id: string): unknown; size: number } })
+      .segSources;
+    expect(seg.size).toBe(4);
+    st.warmed.length = 0;
+    /* Playhead at 460: rows s0–s3 are strictly past; s4 is 40
+     * ahead — past eviction frees a slot for it. */
+    c.prewarmAhead(460, 48);
+    expect(seg.peek("s4")).toBeTruthy();
+    expect(st.warmed).toEqual([["segment", "s4"]]);
+    expect(seg.size).toBe(4);          // cap still honored
+    expect(seg.peek("s0")).toBeUndefined();    // the oldest past row went
+    /* Skip path: a full pool with NO strictly-past row refuses —
+     * k4 sits inside a 420f horizon but every pooled row is
+     * live-or-future at n=100. */
+    const c2 = new PreviewCoordinator();
+    await c2.attach(recCtx(), DETAIL(), "p");
+    c2.setRenderedMode(true);
+    await c2.refreshSegments([
+      SEG({ id: "k0", start_frame: 80, end_frame: 120 }),
+      SEG({ id: "k1", start_frame: 120, end_frame: 160 }),
+      SEG({ id: "k2", start_frame: 160, end_frame: 200 }),
+      SEG({ id: "k3", start_frame: 200, end_frame: 240 }),
+      SEG({ id: "k4", start_frame: 500, end_frame: 540 })]);
+    for (const s of [80, 120, 160, 200]) {
+      c2.prewarmAhead(s - 24, 48);
+    }
+    const seg2 = (c2 as unknown as {
+      segSources: { peek(id: string): unknown; size: number } })
+      .segSources;
+    expect(seg2.size).toBe(4);
+    st.warmed.length = 0;
+    c2.prewarmAhead(100, 420);         // k4 in horizon; no past row
+    expect(seg2.peek("k4")).toBeUndefined();   // skipped — no eviction
+    expect(st.warmed.filter((w) => w[1] === "k4")).toEqual([]);
+  });
+
   it("warms the next covering segment row inside the horizon only",
     async () => {
     const c = new PreviewCoordinator();

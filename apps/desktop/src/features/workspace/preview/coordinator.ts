@@ -26,7 +26,7 @@ import {
   VideoFrameSource, rvfcSupported,
   type Drawable, type FrameResult, type FrameSource,
 } from "./frameSource";
-import { fitDims, programEnd } from "./frameMap";
+import { fitDims, programEnd, sourceMapping } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
 import {
   SourceLatch, intervalAt, selectSource, type SourceDecision,
@@ -946,7 +946,20 @@ export class PreviewCoordinator {
           || decidePure(row.start_frame).source !== "rendered") {
         continue;
       }
-      if (this.segSources.size >= this.segSources.cap) break;
+      if (this.segSources.peek(row.id)) {
+        this.segSources.get(row.id).warm();
+        continue;
+      }
+      if (this.segSources.size >= this.segSources.cap) {
+        /* Evict a strictly-past row — finished segments are dead
+         * weight for forward play (a backward seek re-acquires
+         * honestly). Never evict a live or future decoder for
+         * speculation. */
+        const past = this.segments.find((r) =>
+          r.end_frame <= n && this.segSources.peek(r.id));
+        if (!past) break;
+        this.segSources.remove(past.id);
+      }
       this.segSources.get(row.id).warm();
     }
     /* Clip ops at the horizon edge: build the future-tier source
@@ -979,7 +992,14 @@ export class PreviewCoordinator {
         c.source_asset_id, c.src_fps_num, c.src_fps_den,
         px?.id ?? null);
       this.pool.put(op.clipId, s);
-      s.warm(op.seekS);
+      /* Warm at the position the boundary will actually need: a
+       * future clip's ENTRY frame (seeking to the horizon's mapped
+       * frame would force a second cold seek back to the start);
+       * a live-but-unpooled clip warms at its horizon position. */
+      const entry = c.start_frames > n
+        ? sourceMapping(c, detail, c.start_frames)?.seekS
+        : null;
+      s.warm(entry ?? op.seekS);
     }
   }
 

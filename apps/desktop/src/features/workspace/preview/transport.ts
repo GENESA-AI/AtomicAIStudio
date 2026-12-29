@@ -40,8 +40,10 @@ export const DRIFT_DEADBAND_FRAMES = 0.2;
 export const DRIFT_HARD_FRAMES = 8;
 /** Bounded prewarm horizon (E2-D): sources covering this far ahead
  * of the playhead get materialized + positioned early so a region
- * boundary isn't a cold decode. ~2s at 24fps. */
-export const PREWARM_HORIZON_FRAMES = 48;
+ * boundary isn't a cold decode. ~12s at 24fps — run-12 showed the
+ * fetch+metadata+first-frame pipeline costs ~4–9s under WebView2
+ * software decode, so a 2s horizon still opened the boundary cold. */
+export const PREWARM_HORIZON_FRAMES = 288;
 /** Rate-nudge gain (per timeline frame of deviation) and bounds —
  * muted elements only; pitch is never affected. */
 const DRIFT_RATE_GAIN = 0.15;
