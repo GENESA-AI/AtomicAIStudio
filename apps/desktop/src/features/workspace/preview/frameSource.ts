@@ -527,6 +527,37 @@ export class VideoFrameSource {
         return { ok: false, verified: false, reason: "superseded" };
       }
     }
+    /* P6-R — slot watchdog: a starved element repopulates its
+     * readable slot seconds after `seeked` returns (run-32 n=1000:
+     * parked at the exact target, slot empty ~16s under media-pipeline
+     * starvation, the armed rVFC queued with it — every draw painted
+     * transparent past the poll deadline). The watchdog is the
+     * rVFC-independent path: probe on a bounded interval, and when
+     * the bitmap actually (re)populates, repaint through the armed
+     * latePresent so the canvas recovers the moment the frame lands
+     * — not when a callback happens to fire. */
+    let prevEmpty = probeFramePaint(el) !== "painted";
+    let ticks = 0;
+    const wd = setInterval(() => {
+      if (this.dead || this.el !== el || !isCurrent(gen)
+          || seq !== this.lastSeek) {
+        clearInterval(wd);
+        return;
+      }
+      const empty = probeFramePaint(el) !== "painted";
+      if (prevEmpty && !empty) {
+        clearInterval(wd);
+        this.latePresent?.();
+        return;
+      }
+      prevEmpty = empty;
+      /* ~16s window — one unconditional repaint covers a slot that
+       * repopulated without a readable transition. */
+      if (++ticks >= 54) {
+        clearInterval(wd);
+        this.latePresent?.();
+      }
+    }, 300);
     return {
       ok: true, verified,
       reason: verifyFail ?? undefined,
@@ -805,6 +836,37 @@ export class SegmentFrameSource {
         return { ok: false, verified: false, reason: "superseded" };
       }
     }
+    /* P6-R — slot watchdog: a starved element repopulates its
+     * readable slot seconds after `seeked` returns (run-32 n=1000:
+     * parked at the exact target, slot empty ~16s under media-pipeline
+     * starvation, the armed rVFC queued with it — every draw painted
+     * transparent past the poll deadline). The watchdog is the
+     * rVFC-independent path: probe on a bounded interval, and when
+     * the bitmap actually (re)populates, repaint through the armed
+     * latePresent so the canvas recovers the moment the frame lands
+     * — not when a callback happens to fire. */
+    let prevEmpty = probeFramePaint(el) !== "painted";
+    let ticks = 0;
+    const wd = setInterval(() => {
+      if (this.dead || this.el !== el || !isCurrent(gen)
+          || seq !== this.lastSeek) {
+        clearInterval(wd);
+        return;
+      }
+      const empty = probeFramePaint(el) !== "painted";
+      if (prevEmpty && !empty) {
+        clearInterval(wd);
+        this.latePresent?.();
+        return;
+      }
+      prevEmpty = empty;
+      /* ~16s window — one unconditional repaint covers a slot that
+       * repopulated without a readable transition. */
+      if (++ticks >= 54) {
+        clearInterval(wd);
+        this.latePresent?.();
+      }
+    }, 300);
     return {
       ok: true, verified,
       reason: verifyFail ?? undefined,
