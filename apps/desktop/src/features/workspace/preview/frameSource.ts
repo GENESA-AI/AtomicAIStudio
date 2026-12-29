@@ -237,10 +237,16 @@ export class VideoFrameSource {
     if (Number.isFinite(this.warmedTo)
         && Math.abs(this.warmedTo - targetS) < 0.5) return;
     this.warmedTo = targetS;
+    const seq = this.lastSeek;
     void this.prepare().then(() => {
       const el = this.el;
       if (!el) return;
       this.seekTail = this.seekTail.then(() => {
+        /* Skip when a verified seek or a newer warm superseded this
+         * queued position while prepare() was in flight — otherwise
+         * a late-arriving warm could pull the element back to the
+         * entry frame mid-playback. */
+        if (this.warmedTo !== targetS || this.lastSeek !== seq) return;
         try { el.currentTime = targetS; } catch { /* range ok */ }
       });
     }).catch(() => { this.warmedTo = Number.NaN; });
@@ -433,10 +439,15 @@ export class SegmentFrameSource {
     if (this.warmed) return;
     this.warmed = true;
     const t = 0.5 * this.fpsDen / this.fpsNum;
+    const seq = this.lastSeek;
     void this.prepare().then(() => {
       const el = this.el;
       if (!el) return;
       this.seekTail = this.seekTail.then(() => {
+        /* Skip if a verified seek superseded the warm while
+         * prepare() was in flight — a late warm must not pull the
+         * element back to the segment start mid-playback. */
+        if (this.lastSeek !== seq) return;
         try { el.currentTime = t; } catch { /* range ok */ }
       });
     }).catch(() => { this.warmed = false; });
