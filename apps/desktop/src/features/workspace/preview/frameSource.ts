@@ -190,24 +190,6 @@ export class VideoFrameSource {
       });
     }
     el.currentTime = target;
-    /* A paused element can hold the just-decoded seek frame tens of
-     * seconds before the compositor presents it (E2 measured 27–47s
-     * under WebView2 software decode) — the element is technically
-     * rendered but parked offscreen so Chromium deprioritizes its
-     * first present. Kick one muted play cycle: the pending seeked
-     * frame presents immediately, then we pause on it. No audible
-     * side effect (elements are always muted); a play() rejection
-     * simply leaves the original late-present path armed. */
-    if (el.paused) {
-      void el.play().then(() => {
-        const stop = () => { try { el.pause(); } catch { /* */ } };
-        if (typeof el.requestVideoFrameCallback === "function") {
-          el.requestVideoFrameCallback(stop);
-        } else {
-          setTimeout(stop, 150);
-        }
-      }).catch(() => { /* policy — the seeked frame still lands */ });
-    }
     await new Promise<void>((res) => {
       const to = setTimeout(() => {
         el.removeEventListener("seeked", done);
@@ -410,20 +392,6 @@ export class SegmentFrameSource {
       });
     }
     el.currentTime = target;
-    /* Same paused-element presentation starvation as the clip
-     * source — a parked offscreen element can sit on the decoded
-     * seek frame for tens of seconds. Kick one muted play cycle;
-     * pause on the first present. */
-    if (el.paused) {
-      void el.play().then(() => {
-        const stop = () => { try { el.pause(); } catch { /* */ } };
-        if (typeof el.requestVideoFrameCallback === "function") {
-          el.requestVideoFrameCallback(stop);
-        } else {
-          setTimeout(stop, 150);
-        }
-      }).catch(() => { /* policy — the seeked frame still lands */ });
-    }
     await new Promise<void>((res) => {
       const to = setTimeout(() => {
         el.removeEventListener("seeked", done);

@@ -181,46 +181,6 @@ describe("late `seeked` landings repaint (P-6)", () => {
   });
 });
 
-/* P-6-E2 regression — a paused element can hold the decoded seek
- * frame tens of seconds before the compositor presents it; one
- * muted play cycle forces the pending frame out, then pauses on
- * the first present. */
-describe("paused-element presentation kick (E2-D)", () => {
-  it("VideoFrameSource: paused element plays once, pauses on first "
-    + "present", async () => {
-    vi.useFakeTimers();
-    try {
-      const { src, el } = makeVideo();
-      const p = src.frameAt(60, 60 / 24, 61 / 24, 7, () => true);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(el.plays).toBe(1);          // the kick fired
-      el.seeked();
-      el.present(60.5 / 24);             // verify + kick-stop rVFCs
-      await vi.advanceTimersByTimeAsync(10);
-      const res = await p;
-      expect(res.ok).toBe(true);
-      expect(res.verified).toBe(true);
-      expect(el.paused).toBe(true);      // paused on first present
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("SegmentFrameSource: identical kick contract", async () => {
-    vi.useFakeTimers();
-    try {
-      const { src, el } = makeSeg();
-      const p = src.frameAt(260, 7, () => true);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(el.plays).toBe(1);
-      el.seeked();
-      el.present(2.51);
-      await vi.advanceTimersByTimeAsync(10);
-      const res = await p;
-      expect(res.ok).toBe(true);
-      expect(el.paused).toBe(true);
-    } finally { vi.useRealTimers(); }
-  });
-});
-
 /* P-6-E2 regression — bounded decode prewarm: warm() positions a
  * source near its upcoming target (no verification) and repeats
  * only for a materially different target; the pool accepts
