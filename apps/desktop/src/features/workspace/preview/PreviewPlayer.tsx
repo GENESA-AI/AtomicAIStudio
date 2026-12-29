@@ -477,6 +477,7 @@ export function PreviewPlayer({ detail, projectId, engine }: PreviewPlayerProps)
       nativeMode: () => coord().nativeMode,
       setNativeMode: (m: "off" | "prefer" | "assist") =>
         coord().setNativeMode(m),
+      decodePaths: () => coord().decodePaths(),
       /* P6-R — which element each bound drawable paints + its probe
        * history (read-only; the harness reads it at failure rows). */
       boundDrawables: () => coord().boundDrawableTestIds(),

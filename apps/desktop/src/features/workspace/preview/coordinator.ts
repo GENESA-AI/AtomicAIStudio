@@ -27,9 +27,8 @@ import {
   type Drawable, type FrameResult, type FrameSource,
 } from "./frameSource";
 import {
-  NativeFrameSource, NativeSegmentFrameSource,
+  NativeFrameSource, NativeSegmentFrameSource, nativeStats,
 } from "./nativeSource";
-import { nativeStats } from "./nativeSource";
 import { fitDims, programEnd, sourceMapping } from "./frameMap";
 import { coveringSegment } from "./previewSegments";
 import {
@@ -230,6 +229,18 @@ export class PreviewCoordinator {
             sha256: this.srcSha.get(clipId) },
       geo.w, geo.h, c.src_fps_num, c.src_fps_den,
       this.detail!.id, this.boundRevision, profH);
+  }
+
+  /** P6-N — the live decode path per pooled clip ("native" |
+   * "element" | "image"); read-only, for the hybrid-runtime surface. */
+  decodePaths(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const c of this.detail?.clips ?? []) {
+      const s = this.pool.peek(c.id);
+      if (s) out[c.id] = s instanceof NativeFrameSource ? "native"
+        : s instanceof ImageFrameSource ? "image" : "element";
+    }
+    return out;
   }
 
   /** P6-N — switch the decode-path mode. Pool contents are disposed
