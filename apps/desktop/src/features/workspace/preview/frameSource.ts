@@ -231,7 +231,7 @@ export function presentedS(el: HTMLVideoElement)
  * also the cheapest decode nudge Chromium exposes: it requests the
  * element's current frame synchronously, so a post-seek probe helps
  * populate the readable-frame slot ahead of the real adoption. */
-export type PaintProbe = "painted" | "blank" | "notready";
+export type PaintProbe = "painted" | "blank" | "black" | "notready";
 
 const PROBE_W = 8, PROBE_H = 4;
 let probeCanvas: HTMLCanvasElement | null = null;
@@ -252,10 +252,22 @@ export function probeFramePaint(el: HTMLVideoElement | null): PaintProbe {
     ctx.drawImage(el, 0, 0, el.videoWidth, el.videoHeight,
       0, 0, PROBE_W, PROBE_H);
     const d = ctx.getImageData(0, 0, PROBE_W, PROBE_H).data;
+    /* 'blank' = fully transparent (no bitmap delivered); 'black' =
+     * opaque but uniformly dark — a starved decoder presents black
+     * frames with alpha=255, which an alpha-only read cannot separate
+     * from real content (run-32: element playing on-position while
+     * the canvas stayed black ~4s). A single lit probe pixel counts
+     * as a painted frame — small marker content must not average
+     * out to 'black'. */
     res = "blank";
-    for (let i = 3; i < d.length; i += 4) {
-      if (d[i] > 0) { res = "painted"; break; }
+    let opaque = 0, maxLum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      opaque++;
+      const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (l > maxLum) maxLum = l;
     }
+    if (opaque > 0) res = maxLum > 12 ? "painted" : "black";
   } catch {
     res = "notready";
   }
@@ -519,8 +531,10 @@ export class VideoFrameSource {
     for (let i = 0; i < 16; i++) {
       /* Only a confirmed-EMPTY read justifies waiting — 'notready'
        * means the probe cannot judge (no canvas) and must not
-       * stall the tail. */
-      if (probeFramePaint(el) !== "blank") break;
+       * stall the tail; 'black' is confirmed-empty (starved-decoder
+       * output), never a reason to hand back early. */
+      const p = probeFramePaint(el);
+      if (p === "painted" || p === "notready") break;
       await sleep(150);
       if (this.dead || this.el !== el || !isCurrent(gen)
           || seq !== this.lastSeek) {
@@ -828,8 +842,10 @@ export class SegmentFrameSource {
     for (let i = 0; i < 16; i++) {
       /* Only a confirmed-EMPTY read justifies waiting — 'notready'
        * means the probe cannot judge (no canvas) and must not
-       * stall the tail. */
-      if (probeFramePaint(el) !== "blank") break;
+       * stall the tail; 'black' is confirmed-empty (starved-decoder
+       * output), never a reason to hand back early. */
+      const p = probeFramePaint(el);
+      if (p === "painted" || p === "notready") break;
       await sleep(150);
       if (this.dead || this.el !== el || !isCurrent(gen)
           || seq !== this.lastSeek) {
