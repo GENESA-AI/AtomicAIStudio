@@ -52,6 +52,11 @@ export class VideoFrameSource {
   private lastSeek = 0;
   /** Did the last seek complete inside its verified window? */
   verified = false;
+  /** Set by the owner: invoked when a seek that outlived the fast-
+   * `seeked` bound finally lands while its request is still current —
+   * the composite must repaint so the element's real presented frame
+   * reaches the canvas rather than a frozen pre-seek draw. */
+  latePresent: (() => void) | null = null;
 
   constructor(
     readonly projectId: string,
@@ -138,6 +143,25 @@ export class VideoFrameSource {
     const target = (idx + 0.5) * this.fpsDen / this.fpsNum;
     this.lastSeek++;
     const seq = this.lastSeek;
+    /* A seek that outlives the fast-path `seeked` bound still lands
+     * later: keep one bounded late listener armed so the eventual
+     * presentation reaches the canvas — otherwise the draw below
+     * freezes the element's pre-seek frame forever. Superseded seeks
+     * and stale generations guard out at fire time. */
+    const late = () => {
+      if (this.el !== el || !isCurrent(gen) || seq !== this.lastSeek) {
+        return;
+      }
+      this.latePresent?.();
+      if (typeof el.requestVideoFrameCallback === "function") {
+        el.requestVideoFrameCallback(() => {
+          if (this.el === el && isCurrent(gen)
+            && seq === this.lastSeek) {
+            this.latePresent?.();
+          }
+        });
+      }
+    };
     // Register rVFC BEFORE seeking — the callback must already be
     // pending when the post-seek frame presents; registering after
     // 'seeked' misses the only presentation a paused video makes.
@@ -160,7 +184,13 @@ export class VideoFrameSource {
     }
     el.currentTime = target;
     await new Promise<void>((res) => {
-      const to = setTimeout(res, SEEK_TIMEOUT_MS);
+      const to = setTimeout(() => {
+        el.removeEventListener("seeked", done);
+        el.addEventListener("seeked", late, { once: true });
+        setTimeout(() => el.removeEventListener("seeked", late),
+          SEEK_TIMEOUT_MS * 6);
+        res();
+      }, SEEK_TIMEOUT_MS);
       const done = () => { clearTimeout(to); res(); };
       el.addEventListener("seeked", done, { once: true });
     });
@@ -197,6 +227,7 @@ export class VideoFrameSource {
     const el = this.el;
     this.el = null;
     this.readyP = null;
+    this.latePresent = null;
     if (el) {
       el.onloadedmetadata = null; el.onerror = null;
       try { el.pause(); } catch { /* */ }
@@ -222,6 +253,8 @@ export class SegmentFrameSource {
   private readyP: Promise<void> | null = null;
   private lastSeek = 0;
   verified = false;
+  /** Same late-landing repaint hook as `VideoFrameSource`. */
+  latePresent: (() => void) | null = null;
 
   constructor(
     readonly projectId: string,
@@ -299,6 +332,22 @@ export class SegmentFrameSource {
     const winHi = (j + 1) * this.fpsDen / this.fpsNum;
     this.lastSeek++;
     const seq = this.lastSeek;
+    /* Same late-landing contract as the clip source: a slow `seeked`
+     * must still repaint the canvas when it finally lands. */
+    const late = () => {
+      if (this.el !== el || !isCurrent(gen) || seq !== this.lastSeek) {
+        return;
+      }
+      this.latePresent?.();
+      if (typeof el.requestVideoFrameCallback === "function") {
+        el.requestVideoFrameCallback(() => {
+          if (this.el === el && isCurrent(gen)
+            && seq === this.lastSeek) {
+            this.latePresent?.();
+          }
+        });
+      }
+    };
     let verifyP: Promise<string | null> | null = null;
     if (typeof el.requestVideoFrameCallback === "function") {
       verifyP = new Promise<string | null>((res) => {
@@ -318,7 +367,13 @@ export class SegmentFrameSource {
     }
     el.currentTime = target;
     await new Promise<void>((res) => {
-      const to = setTimeout(res, SEEK_TIMEOUT_MS);
+      const to = setTimeout(() => {
+        el.removeEventListener("seeked", done);
+        el.addEventListener("seeked", late, { once: true });
+        setTimeout(() => el.removeEventListener("seeked", late),
+          SEEK_TIMEOUT_MS * 6);
+        res();
+      }, SEEK_TIMEOUT_MS);
       const done = () => { clearTimeout(to); res(); };
       el.addEventListener("seeked", done, { once: true });
     });
@@ -351,6 +406,7 @@ export class SegmentFrameSource {
     const el = this.el;
     this.el = null;
     this.readyP = null;
+    this.latePresent = null;
     if (el) {
       el.onloadedmetadata = null; el.onerror = null;
       try { el.pause(); } catch { /* */ }
@@ -366,6 +422,9 @@ export class ImageFrameSource {
   private img: HTMLImageElement | null = null;
   private url: string | null = null;
   private readyP: Promise<void> | null = null;
+  /** Images never seek — declared so the pool's union type carries
+   * the late-present contract uniformly; never invoked. */
+  latePresent: (() => void) | null = null;
 
   constructor(
     readonly projectId: string, readonly assetId: string,

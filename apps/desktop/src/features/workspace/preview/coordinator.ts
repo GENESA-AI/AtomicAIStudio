@@ -704,10 +704,17 @@ export class PreviewCoordinator {
           this.coverage ? this.effProfile() : this.segmentProfile)
       : null;
     if (seg) {
+      const ssrc = this.segSources.get(seg.id);
+      /* Slow `seeked` landings still repaint — the element's real
+       * presented frame must reach the canvas once it exists. */
+      ssrc.latePresent = () => {
+        if (this.isCurrent(g) && this.segDrawable) {
+          this.drawSegment(this.segDrawable);
+        }
+      };
       let res: FrameResult;
       try {
-        res = await this.segSources.get(seg.id).frameAt(
-          n, g, this.isCurrent);
+        res = await ssrc.frameAt(n, g, this.isCurrent);
       } catch (e) {
         res = { ok: false, verified: false,
           reason: (e as Error).message };
@@ -757,6 +764,15 @@ export class PreviewCoordinator {
       if (op.kind !== "clip") continue;
       if (!this.isCurrent(g)) return null;
       const src = this.pool.get(op.clipId);
+      /* Slow `seeked` landings still repaint — a cold source whose
+       * verify bound expires mid-seek must not freeze the pre-seek
+       * composite on the canvas. */
+      src.latePresent = () => {
+        const c = this.ctx;
+        if (!c || !this.isCurrent(g) || !this.ops.length) return;
+        drawPlan(c, this.ops,
+          (o) => this.drawables.get(o.clipId) ?? null, this.canvas);
+      };
       let res: FrameResult;
       try {
         res = await src.frameAt(
