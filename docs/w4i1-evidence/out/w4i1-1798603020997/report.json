@@ -1,0 +1,70 @@
+{
+  "run": "w4i1-1798603020997",
+  "checks": [
+    [
+      "runtime — vite + WebView2 + w4i1 sidecar healthy",
+      true,
+      "http://127.0.0.1:64272 v0.1.0"
+    ],
+    [
+      "fixture — h264 160x96 48f @24fps",
+      true,
+      "h264 160x96 48f"
+    ],
+    [
+      "asset imported + probed",
+      true,
+      "a8c98d75"
+    ],
+    [
+      "clip pinned [0,48) on V1",
+      true,
+      "751fbf 0–48"
+    ],
+    [
+      "animation workspace mounted",
+      true,
+      ""
+    ],
+    [
+      "track panel mounted on clip selection",
+      false,
+      ""
+    ],
+    [
+      "create control present",
+      false,
+      ""
+    ],
+    [
+      "track.create committed via panel (disabled point track)",
+      false,
+      "0 track(s)"
+    ]
+  ],
+  "runtime": {
+    "api": "http://127.0.0.1:64272",
+    "ffmpeg_bin": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\backend\\vendor\\ffmpeg\\bin",
+    "exe": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\apps\\desktop\\src-tauri\\target\\debug\\atomic-dream-engine.exe",
+    "data_dir": "C:\\Users\\gwart\\AppData\\Local\\Temp\\atomic-w4i1-cdp-1798603020997",
+    "worktree": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio-w4i1",
+    "admissions": [
+      "a7f06ed5aa78c"
+    ],
+    "reserve_tokens": [
+      "b06da2232d289"
+    ],
+    "ffmpeg_version": "ffmpeg version n9.0.2-48-gd4070a14ce-20261109 Copyright (c) 2000-2026 the FFmpeg developers\r"
+  },
+  "objectives": {},
+  "measurements": {},
+  "fixture": {
+    "w": 160,
+    "h": 96,
+    "frames": 48,
+    "trajectory": "center(n) = (80+n, 48)",
+    "tol_px": 2
+  },
+  "failed": 3,
+  "fatal": "TypeError: Cannot read properties of undefined (reading 'doc')\n    at main (C:\\Projects\\atomic-ai-studio\\AtomicAIStudio-w4i1\\scripts\\cdp-w4i1-track.cjs:402:20)"
+}

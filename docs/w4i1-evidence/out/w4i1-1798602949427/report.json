@@ -1,0 +1,49 @@
+{
+  "run": "w4i1-1798602949427",
+  "checks": [
+    [
+      "runtime — vite + WebView2 + w4i1 sidecar healthy",
+      true,
+      "http://127.0.0.1:52013 v0.1.0"
+    ],
+    [
+      "fixture — h264 160x96 48f @24fps",
+      true,
+      "h264 160x96 48f"
+    ],
+    [
+      "asset imported + probed",
+      true,
+      "e749086a"
+    ],
+    [
+      "clip pinned [0,48) on V1",
+      true,
+      "2d82b5 0–48"
+    ]
+  ],
+  "runtime": {
+    "api": "http://127.0.0.1:52013",
+    "ffmpeg_bin": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\backend\\vendor\\ffmpeg\\bin",
+    "exe": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio\\apps\\desktop\\src-tauri\\target\\debug\\atomic-dream-engine.exe",
+    "data_dir": "C:\\Users\\gwart\\AppData\\Local\\Temp\\atomic-w4i1-cdp-1798602949428",
+    "worktree": "C:\\Projects\\atomic-ai-studio\\AtomicAIStudio-w4i1",
+    "admissions": [
+      "a9e132ed7fc4c"
+    ],
+    "reserve_tokens": [
+      "bec90c92f89ee"
+    ],
+    "ffmpeg_version": "ffmpeg version n9.0.2-48-gd4070a14ce-20261109 Copyright (c) 2000-2026 the FFmpeg developers\r"
+  },
+  "objectives": {},
+  "measurements": {},
+  "fixture": {
+    "w": 160,
+    "h": 96,
+    "frames": 48,
+    "trajectory": "center(n) = (80+n, 48)",
+    "tol_px": 2
+  },
+  "fatal": "Error: animation page never mounted\n    at main (C:\\Projects\\atomic-ai-studio\\AtomicAIStudio-w4i1\\scripts\\cdp-w4i1-track.cjs:356:25)"
+}

@@ -797,7 +797,7 @@ def _seed_done_run(client, pid, tid, *, interval=(0, 10), obs=None,
             project_id=pid, adapter_id=adapter, kind="track",
             idempotency_key=f"k-{tid}-{adapter}-{uuid.uuid4().hex[:8]}",
             request_json={"track_id": tid, "track_ids": [tid]},
-            status="done",
+            status="succeeded",
             result_json={"proposals": {tid: body}})
         s.add(j)
         s.commit()

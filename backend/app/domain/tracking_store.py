@@ -790,7 +790,7 @@ def _precheck_apply(session: Session, row: TrackingTrack,
         _fail(f"job '{job_id}' not found in this project")
     if job.adapter_id != "ops.track.run":
         _fail(f"job '{job_id}' is not a tracking run")
-    if job.status != "done":
+    if job.status != "succeeded":
         _fail(f"job '{job_id}' is {job.status} — only a completed "
               "run's proposal can be applied")
     req = job.request_json or {}

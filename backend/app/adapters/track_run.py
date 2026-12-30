@@ -370,14 +370,18 @@ class TrackRunAdapter:
 
         yield {"progress": 0.95, "stage": "proposal ready"}
         yield {
-            "result": {
-                "proposals": proposals,
-                "contract_fingerprint": req["fingerprint"],
-                "interval": {"from_frame": f0, "to_frame": f1},
-                "direction": direction,
-                "note": "proposals are uncommitted — governed "
-                        "track.results.apply writes observations",
-            }
+            "done": True,
+            "output": {
+                "no_asset": True,
+                "result": {
+                    "proposals": proposals,
+                    "contract_fingerprint": req["fingerprint"],
+                    "interval": {"from_frame": f0, "to_frame": f1},
+                    "direction": direction,
+                    "note": "proposals are uncommitted — governed "
+                            "track.results.apply writes observations",
+                },
+            },
         }
 
 

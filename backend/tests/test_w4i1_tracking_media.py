@@ -37,6 +37,10 @@ from app.domain.media import binaries, supervise
 from app.domain.track_engine import (
     TrackCancelled, TrackEngineError, frame_iter_gray, track_frames,
 )
+from tests.conftest import make_project, wait_for_job
+from tests.test_c4b_shot_generate import _commit
+from tests.test_c5b_export import _cas_video
+from tests.test_w4i1_tracking import _track, _track_id
 
 W, H, FPS = 160, 96, 24
 TOL = {"position_abs": 2.0, "iou_min": 0.55, "conf_min": 0.55}
@@ -311,3 +315,63 @@ def test_iteration_bound_refuses_unbounded_work(dev_ffmpeg,
             "geometry": {"point": [24, 32]}}],
             method=METHOD, anchor_frame=0, direction=1,
             max_iters=4)
+
+
+def test_track_run_job_end_to_end(client, dev_ffmpeg, tmp_path):
+    """Governed end-to-end: a committed track.run is executed by the
+    real job engine over real decoded media and must reach a SUCCEEDED
+    job carrying an atomic-track-proposal/v1 — the engine only accepts
+    the terminal {"done": True, "output": {"no_asset": True,
+    "result": …}} record; anything else fails as 'finished without an
+    output record'. Measured rows are asserted against the declared
+    trajectory inside declared tolerances."""
+    if binaries.ffprobe() is None:
+        pytest.skip("ffprobe not resolvable — run scripts/fetch-ffmpeg.ps1")
+    pid = make_project(client)["id"]
+    src = _synth(dev_ffmpeg, tmp_path / "jobrun.mp4", frames=48,
+                 draw=[{"box": lambda n: (16 + 2 * n, 24, 16, 16)}])
+    asset = _cas_video(client, pid, src, "jobrun")
+    _track(client, pid, asset,
+           anchor={"frame": 0, "point": [24.0, 32.0]})
+    tid = _track_id(client, pid)
+    st = client.get(f"/api/projects/{pid}/tracks").json()[0]
+    _commit(client, pid, "track.update",
+            {"track_id": tid,
+             "expected_track_revision": st["revision"],
+             "enabled": True})
+    r = _commit(client, pid, "track.run",
+                {"track_ids": [tid], "from_frame": 0, "to_frame": 48,
+                 "direction": "forward"})
+    job = wait_for_job(client, pid, r["job_id"], timeout=90)
+    assert job["status"] == "succeeded", job.get("error")
+    body = job["result_json"]["proposals"][tid]
+    assert body["schema"] == "atomic-track-proposal/v1"
+    assert body["track_id"] == tid
+    rows = {o["frame"]: o for o in body["observations"]}
+    worst = 0.0
+    for n in range(1, 48):
+        row = rows[n]
+        assert row["kind"] == "observed", (n, row)
+        assert row["confidence"] >= TOL["conf_min"]
+        cx, cy = _center(row)
+        err = ((cx - (24 + 2 * n)) ** 2 + (cy - 32) ** 2) ** 0.5
+        worst = max(worst, err)
+    assert worst <= TOL["position_abs"], f"worst error {worst}px"
+
+    # Apply the proposal through the governed command — a real
+    # 'succeeded' job must satisfy the apply precheck, and engine rows
+    # land with job provenance.
+    st = client.get(f"/api/projects/{pid}/tracks").json()[0]
+    _commit(client, pid, "track.results.apply",
+            {"track_id": tid, "job_id": job["id"],
+             "expected_track_revision": st["revision"],
+             "proposal_sha256": body["proposal_sha256"]})
+    st = client.get(f"/api/projects/{pid}/tracks").json()[0]
+    frames = {o["frame"]: o for o in st["doc"]["observations"]}
+    auto = [o for o in frames.values() if o["kind"] == "observed"]
+    assert len(auto) >= 47
+    assert all(o["provenance"]["job_id"] == job["id"] for o in auto)
+    for n in (4, 20, 40):
+        cx, cy = _center(frames[n])
+        assert abs(cx - (24 + 2 * n)) <= TOL["position_abs"]
+        assert abs(cy - 32) <= TOL["position_abs"]
