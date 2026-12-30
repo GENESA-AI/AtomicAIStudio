@@ -1,0 +1,16 @@
+[1] 0) runtime — vite dev :1420 + WebView2 debug exe + w4i1 sidecar
+   OK — vite dev serving :1420
+   OK — backend 0.1.0 @ http://127.0.0.1:64272 — worktree sidecar
+   OK — runtime — vite + WebView2 + w4i1 sidecar healthy: OK http://127.0.0.1:64272 v0.1.0
+[2] 1) fixture — textured moving box, declared trajectory
+   OK — fixture h264 160x96 48f 24/1
+   OK — fixture — h264 160x96 48f @24fps: OK h264 160x96 48f
+[3] 2) project + import + timeline + clip (API setup)
+   OK — asset imported + probed: OK a8c98d75
+   OK — clip pinned [0,48) on V1: OK 751fbf 0–48
+[4] 3) UI — animation workspace + clip selection + track panel
+   OK — animation workspace mounted: OK 
+   OK — track panel mounted on clip selection: FAIL 
+[5] 4) controls — create disabled track, list, select
+   OK — create control present: FAIL 
+   OK — track.create committed via panel (disabled point track): FAIL 0 track(s)

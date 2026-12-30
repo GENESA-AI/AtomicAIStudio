@@ -63,6 +63,8 @@ from app.db.models import (
     TimelineClip,
     TimelineCrossfade,
     TimelineTrack,
+    TrackingObservation,
+    TrackingTrack,
     World,
     new_id,
     utcnow,
@@ -91,8 +93,13 @@ from app.domain.storage import iter_chunks
 # round-trip with identity remapping of their camera binding, target
 # clip refs and path refs inside spec_json; follow data is never
 # silently omitted from packages).
+# v14 adds tracking_tracks + tracking_observations (AVEP-4-I1 —
+# tracked targets and their per-frame observations round-trip with
+# identity remapping of the source asset + clip/timeline bindings;
+# spec-embedded source.asset_id remaps below; job refs in provenance
+# are historical attribution, not live FKs).
 # Older packages still import — missing sections restore as empty.
-FORMAT_VERSION = 13
+FORMAT_VERSION = 14
 # Iteration order is the restore order — dependencies come first
 # (assets are restored separately BEFORE this loop because
 # shots.thumbnail_asset_id and entity_assets.asset_id point at them).
@@ -157,6 +164,10 @@ ENTITY_TABLES = {
     # dependency restores above.
     "assembly_plans": AssemblyPlan,
     "assembly_items": AssemblyItem,
+    # AVEP-4-I1 — tracks bind a restored source asset (+ optional
+    # timeline/clip, restored above); observations bind their track.
+    "tracking_tracks": TrackingTrack,
+    "tracking_observations": TrackingObservation,
 }
 
 
@@ -685,6 +696,34 @@ def import_package(
                         if changed:
                             row["spec_json"] = json.dumps(
                                 spec, sort_keys=True)
+                    if key == "tracking_tracks":
+                        # AVEP-4-I1 — the embedded source asset ref
+                        # inside spec_json remaps like the column
+                        # refs _remap_ids already rewrote.
+                        try:
+                            spec = json.loads(row.get("spec_json") or "{}")
+                        except (TypeError, ValueError):
+                            spec = {}
+                        src = spec.get("source")
+                        if (isinstance(src, dict)
+                                and src.get("asset_id") in id_map):
+                            src["asset_id"] = id_map[src["asset_id"]]
+                            row["spec_json"] = json.dumps(
+                                spec, sort_keys=True)
+                    if key == "tracking_observations":
+                        # Job ids are not packaged (job rows are local
+                        # execution records) — strip them from
+                        # provenance; they were historical attribution,
+                        # not live FKs.
+                        try:
+                            prov = json.loads(
+                                row.get("provenance_json") or "{}")
+                        except (TypeError, ValueError):
+                            prov = {}
+                        if isinstance(prov, dict) and "job_id" in prov:
+                            prov.pop("job_id", None)
+                            row["provenance_json"] = json.dumps(
+                                prov, sort_keys=True)
                     if key == "assembly_items":
                         # item_key is a composite 'kind:source_id' —
                         # _remap_ids can't rewrite it, so rebuild from

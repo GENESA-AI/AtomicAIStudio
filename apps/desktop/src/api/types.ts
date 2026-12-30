@@ -322,6 +322,29 @@ export interface CommandProposal {
   resolved_anim?: { operations: AnimEffect[]; clips: string[] } | null;
   /** AVEP-3-I1 — staged spatial binding effects the approval shows. */
   resolved_spatial?: { operations: SpatialEffect[] } | null;
+  /** AVEP-4-I1 — track.* commands: the resolved track admission state
+   * pinned via expected_track_revision at commit. create: the
+   * resolved kind/source/clip/timeline; ops/update/delete/apply: the
+   * current track_state + staged `operations` (ops) or retrack
+   * interval; run: the per-track revisions + resolved interval the
+   * job binds. */
+  resolved_track?: {
+    kind?: string;
+    source?: Record<string, unknown>;
+    clip_id?: string | null;
+    timeline_id?: string | null;
+    name?: string;
+    enabled?: boolean;
+    revision?: number;
+    track_ids?: Array<{ id: string; revision: number;
+                        kind: string; name: string }>;
+    operations?: Array<Record<string, unknown>>;
+    interval?: { from_frame: number; to_frame: number } | null;
+    retrack_interval?: { from_frame: number; to_frame: number;
+                         direction: string | number } | null;
+    proposal_sha256?: string | null;
+    doc?: Record<string, unknown>;
+  } | null;
   /** AVEP-3-I3 — camera.* commands: the resolved camera document
    * (revision + spec; camera.ops adds staged `operations`) pinned via
    * expected_camera_revision at commit. */
@@ -763,6 +786,22 @@ export interface Asset {
   created_at: string;
   provenance_json?: Record<string, unknown>;
   media_json?: Record<string, unknown>;
+}
+
+/** One asset version row — `media_json` carries the media probe
+ * ({probe: {width, height, fps, frames, duration_s, codec, ok}}). */
+export interface AssetVersion {
+  id: string;
+  asset_id: string;
+  version_no: number;
+  sha256: string;
+  media_json: {
+    probe?: { ok?: boolean; width?: number; height?: number;
+              fps?: number; frames?: number; duration_s?: number;
+              codec?: string; [k: string]: unknown };
+    [k: string]: unknown;
+  };
+  created_at: string;
 }
 
 /** P-3 — a source-media proxy lifecycle row (app/domain/proxy.py
@@ -2093,6 +2132,134 @@ export interface FollowEvalOut {
   follow: { id: string; enabled: boolean; revision: number;
             spec: CameraFollowSpec } | null;
   evaluated: FollowEvalResult | null;
+}
+
+/* ── AVEP-4-I1 — canonical tracking foundation (atomic-track/v1) ────
+ * The authoritative contract is backend/app/domain/tracking.py; the
+ * shapes below mirror its persisted document + read endpoints only.
+ * Mutations ride the governed track.* commands — never a direct
+ * write. */
+
+/** The automatic/manual method block. `ncc-template` is the shipped
+ * engine; `manual` is correction-only (no engine rows). */
+export interface TrackMethod {
+  name: "ncc-template" | "manual" | string;
+  template_px: number;
+  search_radius_px: number;
+  min_confidence: number;
+  occlude_confidence: number;
+  ambiguity_margin: number;
+  reacquire_frames: number;
+  interp: "linear" | "hold" | string;
+  bridge_lost: boolean;
+}
+
+/** Pinned source identity — frame geometry is fixed at bind time and
+ * never drifts with later asset versions. */
+export interface TrackSource {
+  asset_id: string | null;
+  sha256: string | null;
+  width: number;
+  height: number;
+  frames: number;
+  fps_num: number;
+  fps_den: number;
+}
+
+export type TrackObsKind =
+  | "observed" | "occluded" | "lost" | "corrected"
+  | "interpolated" | "predicted" | "unavailable";
+
+/** One stored/evaluated observation row — point tracks carry `point`,
+ * region tracks `rect`. */
+export interface TrackingObservation {
+  frame: number;
+  kind: TrackObsKind;
+  visible: boolean;
+  confidence: number | null;
+  provenance: Record<string, unknown>;
+  correction_id?: string | null;
+  point?: [number, number];
+  rect?: [number, number, number, number];
+}
+
+/** The atomic-track/v1 document — persisted metadata + observations
+ * checked as one unit (track_doc). */
+export interface TrackingDoc {
+  schema: string;           // "atomic-track/v1"
+  track_id: string;
+  kind: "point" | "rect";
+  name: string;
+  enabled: boolean;
+  method: TrackMethod;
+  source: TrackSource;
+  clip_id: string | null;
+  timeline_id: string | null;
+  anchor: ({ frame: number } & (
+    { point: [number, number] } |
+    { rect: [number, number, number, number] })) | null;
+  observations: TrackingObservation[];
+  revision: number;
+  extension: Record<string, unknown>;
+}
+
+/** One tracking row (GET /tracks). */
+export interface TrackingTrackRow {
+  id: string;
+  contract: string;         // "atomic-track/v1"
+  kind: "point" | "rect";
+  name: string;
+  enabled: boolean;
+  timeline_id: string | null;
+  clip_id: string | null;
+  source_asset_id: string;
+  doc: TrackingDoc;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** GET .../tracks/{id}/eval?frame=N — authoritative stored row, else
+ * policy-derived interpolation, else an explicit unavailable answer. */
+export interface TrackEvalOut {
+  track_id: string;
+  frame: number;
+  observation: TrackingObservation;
+}
+
+/** GET .../tracks/{id}/eval-range?from=A&to=B — bounded ≤1440 rows. */
+export interface TrackEvalRangeOut {
+  track_id: string;
+  observations: TrackingObservation[];
+}
+
+/** GET .../tracks/{id}/map — exact source→timeline→canvas mapping;
+ * null answers for ungoverned cases, never approximate coordinates. */
+export interface TrackMapOut {
+  track_id: string;
+  source_frame: number;
+  observation: TrackingObservation;
+  timeline_frame: number | null;
+  canvas: ({ point?: [number, number];
+             rect?: [number, number, number, number] } | null);
+  fit?: { canvas_w: number; canvas_h: number; scale: number;
+          off_x: number; off_y: number };
+  available: boolean;
+  reason: string | null;
+}
+
+/** A completed ops.track.run job's proposal section — the apply path
+ * binds it by sha256 + base revision (integrity, not trust). */
+export interface TrackProposal {
+  schema: string;           // "atomic-track-proposal/v1"
+  track_id: string;
+  base_revision: number;
+  interval: { from_frame: number; to_frame: number };
+  direction: "forward" | "backward" | "both" | number;
+  observations: TrackingObservation[];
+  stats?: Record<string, unknown>;
+  method?: TrackMethod;
+  proposal_sha256: string;
 }
 
 /** I3 — one staged animation operation's preview effect (resolved_anim

@@ -177,6 +177,10 @@ CommandType = Literal[
     "camerafollow.create", "camerafollow.update",
     "camerafollow.duplicate", "camerafollow.delete",
     "camerafollow.ops",
+    # AVEP-4-I1 — canonical tracking foundation.
+    "track.create", "track.update", "track.duplicate",
+    "track.delete", "track.ops",
+    "track.run", "track.retrack", "track.results.apply",
     # P-4 — rendered-segment interactive preview.
     "timeline.preview.render", "timeline.preview.clear",
 ]
@@ -248,6 +252,12 @@ class CommandProposalOut(BaseModel):
     # document (revision + spec) via expected_follow_revision;
     # camerafollow.ops adds the staged operation effects.
     resolved_camerafollow: dict[str, Any] | None = None
+    # AVEP-4-I1 — track.* commands pin the resolved track document
+    # (revision + contract state) via expected_track_revision;
+    # track.ops adds the staged operation effects; track.run/retrack
+    # carry the resolved interval + admission identity; apply carries
+    # the verified proposal identity.
+    resolved_track: dict[str, Any] | None = None
     # A1 — shotlist.scaffold/sync only: the full deterministic diff
     # (adds/updates/archive-only removals/manual-edit conflicts) the
     # approval surfaces; destructive entries apply only via explicit

@@ -3993,6 +3993,149 @@ def follow_eval(timeline_id: str,
     return out
 
 
+# ---------- tracking (AVEP-4-I1) ----------
+
+@api_router.get("/api/projects/{project_id}/tracks")
+def list_tracks(project: Project = Depends(get_project),
+                db: Session = Depends(get_db)):
+    """The project's tracked-target library (atomic-track/v1 rows,
+    bounded per project). Mutations go through the governed track.*
+    commands only."""
+    from app.domain import tracking_store
+    return tracking_store.list_tracks(db, project.id)
+
+
+@api_router.get("/api/projects/{project_id}/tracks/{track_id}")
+def get_track(track_id: str,
+              project: Project = Depends(get_project),
+              db: Session = Depends(get_db)):
+    from app.domain import tracking_store
+    try:
+        return tracking_store.track_state(
+            db, tracking_store._track_row(db, project.id, track_id))
+    except KeyError:
+        raise HTTPException(404, "track not found in this "
+                                "project") from None
+    except tracking_store.TrackStoreError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@api_router.get("/api/projects/{project_id}/tracks/{track_id}/eval")
+def track_eval(track_id: str,
+               project: Project = Depends(get_project),
+               db: Session = Depends(get_db),
+               frame: int = Query(0, ge=0)):
+    """Read-only evaluation of a track at one SOURCE frame — the
+    authoritative stored row, else policy-derived interpolation,
+    else an explicit unavailable answer. Never a fabricated
+    measurement."""
+    from app.domain import tracking as T
+    from app.domain import tracking_store
+    try:
+        row = tracking_store._track_row(db, project.id, track_id)
+        doc = tracking_store.track_doc(db, row)
+    except KeyError:
+        raise HTTPException(404, "track not found in this "
+                                "project") from None
+    except tracking_store.TrackStoreError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"track_id": row.id, "frame": frame,
+            "observation": T.eval_observation(doc, frame)}
+
+
+@api_router.get("/api/projects/{project_id}/tracks/{track_id}/eval-range")
+def track_eval_range(track_id: str,
+                     project: Project = Depends(get_project),
+                     db: Session = Depends(get_db),
+                     from_frame: int = Query(0, ge=0, alias="from"),
+                     to_frame: int = Query(0, ge=0, alias="to")):
+    """Bounded read-only evaluation over [from, to) — at most
+    MAX_JOB_FRAMES rows per call."""
+    from app.domain import tracking as T
+    from app.domain import tracking_store
+    try:
+        row = tracking_store._track_row(db, project.id, track_id)
+        doc = tracking_store.track_doc(db, row)
+    except KeyError:
+        raise HTTPException(404, "track not found in this "
+                                "project") from None
+    except tracking_store.TrackStoreError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if to_frame <= from_frame \
+            or to_frame - from_frame > T.MAX_JOB_FRAMES:
+        raise HTTPException(
+            422, f"to must satisfy 0 < to-from ≤ {T.MAX_JOB_FRAMES}")
+    return {"track_id": row.id,
+            "observations": T.eval_range(doc, from_frame, to_frame)}
+
+
+@api_router.get("/api/projects/{project_id}/tracks/{track_id}/map")
+def track_map(track_id: str,
+              project: Project = Depends(get_project),
+              db: Session = Depends(get_db),
+              frame: int = Query(0, ge=0),
+              canvas_w: int | None = Query(None, ge=1),
+              canvas_h: int | None = Query(None, ge=1)):
+    """Source→timeline→canvas mapping for one source frame on a
+    clip-bound track: exact Fraction frame mapping + letterbox fit —
+    null answers for out-of-occupancy/ungoverned cases, never
+    approximate coordinates."""
+    from app.domain import anim_render
+    from app.domain import timeline as tld
+    from app.domain import tracking as T
+    from app.domain import tracking_store
+    from fractions import Fraction
+    try:
+        row = tracking_store._track_row(db, project.id, track_id)
+        doc = tracking_store.track_doc(db, row)
+    except KeyError:
+        raise HTTPException(404, "track not found in this "
+                                "project") from None
+    except tracking_store.TrackStoreError as exc:
+        raise HTTPException(422, str(exc)) from None
+    src = doc["source"]
+    obs = T.eval_observation(doc, frame)
+    out = {"track_id": row.id, "source_frame": frame,
+           "observation": obs, "timeline_frame": None,
+           "canvas": None, "available": False,
+           "reason": None}
+    if not (obs.get("point") or obs.get("rect")) \
+            or not obs.get("visible", False):
+        out["reason"] = "no visible geometry at this frame"
+        return out
+    if not row.clip_id:
+        out["reason"] = "track is not bound to a clip"
+        return out
+    from app.db.models import TimelineClip
+    clip = db.get(TimelineClip, row.clip_id)
+    if clip is None or clip.project_id != project.id:
+        out["reason"] = "bound clip is unavailable"
+        return out
+    tl = tld.get_timeline(db, project.id, clip.timeline_id)
+    tl_fps = Fraction(tl.fps_num, tl.fps_den)
+    clip_ref = {"start_frames": clip.start_frames,
+                "in_frame": clip.in_frame, "out_frame": clip.out_frame,
+                "src_fps_num": clip.src_fps_num,
+                "src_fps_den": clip.src_fps_den}
+    tlf = T.tl_frame_of_source(clip_ref, frame, tl_fps)
+    if tlf is None:
+        out["reason"] = ("source frame maps outside the clip's "
+                         "timeline occupancy")
+        return out
+    out["timeline_frame"] = tlf
+    cw = int(canvas_w or project.width or 1920)
+    ch = int(canvas_h or project.height or 1080)
+    fw, fh = anim_render.fit_dims(src["width"], src["height"], cw, ch)
+    fit = {"canvas_w": cw, "canvas_h": ch, "scale": fw / src["width"],
+           "off_x": (cw - fw) / 2.0, "off_y": (ch - fh) / 2.0}
+    geom = {k: obs[k] for k in ("point", "rect") if k in obs}
+    out["canvas"] = T.map_source_to_canvas(
+        geom, src["width"], src["height"], fit)
+    out["fit"] = fit
+    out["available"] = out["canvas"] is not None
+    return out
+
+
 # ---------- bibles ----------
 # NOTE: registered after all literal /api/projects/{id}/<name> routes —
 # FastAPI matches in order and {etype} would otherwise shadow them.

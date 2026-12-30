@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { apiFetch } from "../../../api/client";
 import type {
   AnimPreset, CommandProposal, TimelineClip, TimelineDetail,
+  TrackingTrackRow,
 } from "../../../api/types";
 import {
   useApp, EMPTY_ASSISTANT_SESSION, type AssistantSession,
@@ -52,10 +53,21 @@ import {
   parsePreviewIntent, planPreview, PREVIEW_TRIGGER,
   PREVIEW_MAX_SEGMENT_FRAMES,
 } from "./previewAssist";
+import {
+  TRACK_TRIGGER, TRACK_LANE_GUARD, parseTrackIntent, planTrack,
+  DEFAULT_TRACK_METHOD,
+} from "./trackAssist";
+import {
+  commitTrack, createTrackPayload, deleteTrackPayload,
+  previewTrack, trackOpsPayload, trackRetrackPayload,
+  trackRunPayload,
+} from "../anim/trackBridge";
 import { explainInterval } from "../preview/hybridSelect";
 import { commitCommand, previewCommand } from "../../../api/commands";
 import { visualProgramEnd } from "../preview/frameMap";
-import { listCameras, listCameraFollows } from "../../../api/client";
+import {
+  listAssetVersions, listCameras, listCameraFollows, listTracks,
+} from "../../../api/client";
 
 /** AVEP-1-I5 — persistent contextual creative assistant.
  *
@@ -126,6 +138,12 @@ export function AssistantPanel() {
    * job; a clear commits synchronously). */
   const [previewStepProposal, setPreviewStepProposal] =
     useState<CommandProposal | null>(null);
+  /** AVEP-4-I1 — the current tracking-plan step's preview + the
+   * project tracking library (the planner resolves an existing
+   * clip-bound track vs 'a new track'). */
+  const [trackStepProposal, setTrackStepProposal] =
+    useState<CommandProposal | null>(null);
+  const [trackLib, setTrackLib] = useState<TrackingTrackRow[]>([]);
 
   const pid = project?.id;
   const seq = useRef(0);
@@ -177,11 +195,53 @@ export function AssistantPanel() {
     return () => { live = false; };
   }, [pid, open]);
 
+  /* AVEP-4-I1 — the tracking library decides existing-target-vs-
+   * create and supplies the pinned revision every step commits
+   * against. */
+  useEffect(() => {
+    if (!pid || !open) { setTrackLib([]); return; }
+    let live = true;
+    listTracks(pid)
+      .then((l) => { if (live) setTrackLib(l); })
+      .catch(() => { if (live) setTrackLib([]); });
+    return () => { live = false; };
+  }, [pid, open]);
+
   const clip: TimelineClip | null = detail?.clips.find(
     (c) => c.id === clipId) ?? null;
   const extent = clip ? clipTlExtent(clip, detail!) : 0;
   const fps = detail ? detail.fps_num / detail.fps_den : 0;
   const clipLocal = clip ? frame - clip.start_frames : 0;
+
+  /* AVEP-4-I1 — the clip's pinned source geometry (probe dims +
+   * frame count) the tracking planner pins anchors/intervals
+   * against. Loaded with the clip selection; null while unresolved —
+   * tracking prompts then issue rather than guessing. */
+  const [clipProbe, setClipProbe] = useState<{
+    assetId: string; w: number; h: number; frames: number;
+  } | null>(null);
+  const clipAssetKey = clip
+    ? `${clip.source_asset_id}:${clip.source_version_id}` : null;
+  useEffect(() => {
+    if (!pid || !open || !clip || !clipAssetKey) {
+      setClipProbe(null); return;
+    }
+    let live = true;
+    listAssetVersions(pid, clip.source_asset_id)
+      .then((vs) => {
+        if (!live) return;
+        const v = vs.find((x) => x.id === clip.source_version_id)
+          ?? vs[vs.length - 1];
+        const p = v?.media_json?.probe;
+        setClipProbe(p?.width && p?.height
+          ? { assetId: clip.source_asset_id,
+              w: Number(p.width), h: Number(p.height),
+              frames: Number(p.frames ?? clip.src_frames ?? 0) }
+          : null);
+      })
+      .catch(() => { if (live) setClipProbe(null); });
+    return () => { live = false; };
+  }, [pid, open, clipAssetKey]);
 
   /** I2-QM (R03) — resolve the published curve-graph selection
    * against authoritative committed state. Ops covered by the shared
@@ -270,7 +330,7 @@ export function AssistantPanel() {
     setParsed(null);
     patchSession({ recipeId: id, graphRequest: null, presetRequest: null,
       spatialRequest: null, cameraRequest: null, followRequest: null,
-      previewRequest: null,
+      previewRequest: null, trackRequest: null,
       note: discarded, ...(discarded ? { stagedOpsJson: null } : {}) });
   };
 
@@ -577,6 +637,136 @@ export function AssistantPanel() {
         : "follow plan cancelled — nothing was committed" });
   };
 
+  /** AVEP-4-I1 — ordered tracking plan execution: create → ops →
+   * run/retrack commit as separate governed commands, strictly in
+   * order, each with its own preview → Apply. The track id resolves
+   * after the create step commits (the refetched library names the
+   * new row); every non-create step pins expected_track_revision to
+   * the row's CURRENT revision — a concurrent edit refuses the step
+   * rather than overwriting it. The run step queues a job only —
+   * its proposal is applied from the Tracking panel, never auto-
+   * committed by the plan. */
+  const trackStepPayload = () => {
+    const r = session.trackRequest;
+    if (!r || !clip || !detail) return null;
+    if (clip.id !== r.clipId) return null;
+    const command = r.stepCommands[r.stepIndex];
+    if (command === "track.create") {
+      if (!r.create || !r.source) return null;
+      return { command: "track.create" as const,
+        payload: createTrackPayload({
+          kind: r.create.kind as "point" | "rect",
+          sourceAssetId: r.source.assetId,
+          clipId: clip.id, timelineId: detail.id,
+          anchor: r.create.anchor as { frame: number } &
+            Record<string, unknown>,
+          method: r.create.method as Parameters<
+            typeof createTrackPayload>[0]["method"],
+          name: r.create.name as string | undefined }) };
+    }
+    const tid = r.createdTrackId ?? r.targetTrackId;
+    const row = trackLib.find((t) => t.id === tid) ?? null;
+    if (!tid || !row) return null;
+    if (command === "track.ops") {
+      return { command: "track.ops" as const,
+        payload: trackOpsPayload({ trackId: tid,
+          ops: r.ops as Parameters<typeof trackOpsPayload>[0]["ops"],
+          expectedTrackRevision: row.revision }) };
+    }
+    if (command === "track.run" && r.run) {
+      return { command: "track.run" as const,
+        payload: trackRunPayload({ trackIds: [tid],
+          fromFrame: r.run.fromFrame, toFrame: r.run.toFrame,
+          direction: r.run.direction,
+          expectedRevisions: { [tid]: row.revision } }) };
+    }
+    if (command === "track.retrack" && r.run) {
+      return { command: "track.retrack" as const,
+        payload: trackRetrackPayload({ trackId: tid,
+          fromFrame: r.run.fromFrame, toFrame: r.run.toFrame,
+          direction: r.run.direction,
+          expectedTrackRevision: row.revision }) };
+    }
+    if (command === "track.delete") {
+      return { command: "track.delete" as const,
+        payload: deleteTrackPayload(tid, row.revision) };
+    }
+    return null;
+  };
+
+  const previewTrackStep = () => {
+    const r = session.trackRequest;
+    const step = trackStepPayload();
+    if (!project || !r || !step) return;
+    setError(null); setBusy(true); setTrackStepProposal(null);
+    void previewTrack(project.id, step.command, step.payload)
+      .then(setTrackStepProposal)
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const applyTrackStep = () => {
+    const r = session.trackRequest;
+    const step = trackStepPayload();
+    if (!project || !r || !step || !trackStepProposal) return;
+    void run(() => commitTrack(project.id, step.command, step.payload)
+      .then(async () => {
+        setTrackStepProposal(null);
+        let created = r.createdTrackId;
+        if (step.command === "track.create") {
+          /* CommitResult carries no created-entity id — the refetched
+           * library names the row that did not exist when the plan
+           * was staged (bound to this clip + source). */
+          try {
+            const rows = await listTracks(project.id);
+            setTrackLib(rows);
+            const mine = rows.find(
+              (t) => t.clip_id === clip!.id &&
+                t.source_asset_id === clip!.source_asset_id &&
+                !trackLib.some((old) => old.id === t.id));
+            if (mine) created = mine.id;
+          } catch { /* unresolved id surfaces on the next step */ }
+        }
+        patchSession({
+          trackRequest: { ...r,
+            stepIndex: r.stepIndex + 1, createdTrackId: created },
+          note: r.stepIndex + 1 >= r.stepLabels.length
+            ? "tracking plan complete — a run step queued the job; " +
+              "review its proposal in the Tracking panel and 'Apply " +
+              "results' to commit engine rows"
+            : `step ${r.stepIndex + 1} committed — ` +
+              `${r.stepLabels[r.stepIndex + 1]} next` });
+      })).then((ok) => {
+        if (!ok && r.stepIndex > 0) {
+          patchSession({ note:
+            `step ${r.stepIndex + 1} failed — ${r.stepIndex} earlier ` +
+            "step(s) already committed; the plan is PARTIAL" +
+            (r.createdTrackId
+              ? ` — track '${r.createdTrackId}' remains in the ` +
+                "library"
+              : "") +
+            "; undo per step from the workspace header or cancel " +
+            "the plan" });
+        }
+      });
+  };
+
+  const cancelTrackPlan = () => {
+    const r = session.trackRequest;
+    if (!r) return;
+    setTrackStepProposal(null);
+    patchSession({ trackRequest: null,
+      note: r.stepIndex > 0
+        ? `tracking plan cancelled — ${r.stepIndex} of ` +
+          `${r.stepLabels.length} steps were already committed ` +
+          "(no automatic rollback)" +
+          (r.createdTrackId
+            ? `; track '${r.createdTrackId}' remains in the library`
+            : "")
+        : "tracking plan cancelled — nothing was committed" });
+  };
+
   /* AVEP-P4 — preview request execution: ONE governed command
    * (timeline.preview.render / .clear) with its own preview → Apply.
    * Timeline-scoped — the plan pins timelineId at interpret time; a
@@ -698,7 +888,7 @@ export function AssistantPanel() {
         ops: res.ops as Record<string, unknown>[],
         presetId: preset.id, count: res.ops.length },
       graphRequest: null, cameraRequest: null, followRequest: null,
-      previewRequest: null,
+      previewRequest: null, trackRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -791,7 +981,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null,
           spatialRequest: null, cameraRequest: null,
-          followRequest: null,
+          followRequest: null, trackRequest: null,
           previewRequest: {
             label: pPlan.label, command: pPlan.command,
             startFrame: pPlan.startFrame, endFrame: pPlan.endFrame,
@@ -853,7 +1043,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null,
           spatialRequest: null, cameraRequest: null,
-          previewRequest: null,
+          previewRequest: null, trackRequest: null,
           followRequest: {
             label: fPlan.steps.map((s) => s.label).join(" → "),
             ops: fPlan.ops.map((o) => ({ ...o })),
@@ -864,6 +1054,83 @@ export function AssistantPanel() {
             createdFollowId: null,
             clipId: clip.id },
           note: discarded ?? fPlan.explain[0] ?? null,
+          ...(discarded ? { stagedOpsJson: null } : {}) });
+      }
+      return;
+    }
+    /* AVEP-4-I1 — prompts addressing tracking route to the bounded
+     * track grammar: kind/anchor/method/direction/interval/
+     * correction/mark/clear/enable/retrack/delete → an ORDERED
+     * governed plan (create → ops → run). The lane-vocabulary guard
+     * keeps 'audio track'/'video track'/lane requests out; camera
+     * follows claim 'follow' before this — 'track the subject on
+     * camera X' is camera-follow intent. The run step queues a job
+     * whose proposal is applied from the Tracking panel, never
+     * auto-committed. */
+    if (TRACK_TRIGGER.test(text) && !TRACK_LANE_GUARD.test(text) &&
+        clip && detail) {
+      const ti = parseTrackIntent(text);
+      const clipTracks = trackLib.filter(
+        (t) => t.clip_id === clip.id ||
+          (t.clip_id == null &&
+           t.source_asset_id === clip.source_asset_id));
+      const selTrack = clipTracks[0] ?? null;
+      if (!clipProbe && !selTrack) {
+        setParsed({ recipe: null, overrides: {},
+          understood: ti.understood,
+          issues: [...ti.issues,
+            "the clip's source probe is not resolved yet — retry in " +
+            "a moment; the planner never guesses source geometry"] });
+        return;
+      }
+      const tPlan = planTrack(ti, {
+        existingTracks: clipTracks.map((t) => ({
+          id: t.id, name: t.name, enabled: t.enabled,
+          revision: t.revision })),
+        clipLocal: Math.max(0, clip.in_frame + clipLocal),
+        sourceFrames: clipProbe?.frames ?? clip.src_frames ?? 1,
+        sourceW: clipProbe?.w ?? 0,
+        sourceH: clipProbe?.h ?? 0,
+        /* a pin-correction prompt needs the live evaluation — the
+         * plan issues honestly rather than invent a position. */
+        evalPoint: null, evalRect: null,
+        defaultMethod: (selTrack?.doc?.method as
+          Parameters<typeof planTrack>[1]["defaultMethod"]) ??
+          DEFAULT_TRACK_METHOD });
+      setParsed({ recipe: null, overrides: {},
+        understood: ti.understood,
+        issues: [...ti.issues, ...tPlan.issues] });
+      if (tPlan.ok) {
+        const discarded = discardAssistantStaged();
+        setTrackStepProposal(null);
+        patchSession({
+          graphRequest: null, presetRequest: null,
+          spatialRequest: null, cameraRequest: null,
+          followRequest: null, previewRequest: null,
+          trackRequest: {
+            label: tPlan.steps.map((s) => s.label).join(" → "),
+            ops: tPlan.ops.map((o) => ({ ...o })),
+            stepLabels: tPlan.steps.map((s) => s.label),
+            stepCommands: tPlan.steps.map((s) => s.command),
+            create: tPlan.create
+              ? ({ ...tPlan.create } as Record<string, unknown>)
+              : null,
+            run: tPlan.run
+              ? { fromFrame: tPlan.run.fromFrame,
+                  toFrame: tPlan.run.toFrame,
+                  direction: tPlan.run.direction,
+                  retrack: tPlan.run.command === "track.retrack" }
+              : null,
+            stepIndex: 0,
+            createdTrackId: null,
+            targetTrackId: tPlan.targetTrackId,
+            source: clipProbe
+              ? { assetId: clipProbe.assetId, w: clipProbe.w,
+                  h: clipProbe.h, frames: clipProbe.frames }
+              : { assetId: clip.source_asset_id, w: 0, h: 0,
+                  frames: clip.src_frames ?? 0 },
+            clipId: clip.id },
+          note: discarded ?? tPlan.explain[0] ?? null,
           ...(discarded ? { stagedOpsJson: null } : {}) });
       }
       return;
@@ -900,7 +1167,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null,
           spatialRequest: null, followRequest: null,
-          previewRequest: null,
+          previewRequest: null, trackRequest: null,
           cameraRequest: {
             label: cPlan.steps.map((s) => s.label).join(" → "),
             ops: cPlan.ops.map((o) => ({ ...o })),
@@ -941,6 +1208,7 @@ export function AssistantPanel() {
         patchSession({
           graphRequest: null, presetRequest: null, cameraRequest: null,
           followRequest: null, previewRequest: null,
+          trackRequest: null,
           spatialRequest: {
             label: spPlan.steps.map((s) => s.label).join(" → "),
             geometry: spPlan.geometry as unknown as
@@ -979,6 +1247,7 @@ export function AssistantPanel() {
         const first = all[0];
         patchSession({ presetRequest: null, cameraRequest: null,
           followRequest: null, previewRequest: null,
+          trackRequest: null,
           graphRequest: {
             label: res.action.label,
             ops: res.action.ops as Record<string, unknown>[],
@@ -1011,6 +1280,7 @@ export function AssistantPanel() {
       const discarded = discardAssistantStaged();
       patchSession({ presetRequest: null, cameraRequest: null,
         followRequest: null, previewRequest: null,
+        trackRequest: null,
         graphRequest: {
           label: act.label,
           ops: act.ops as Record<string, unknown>[],
@@ -1039,7 +1309,7 @@ export function AssistantPanel() {
       recipeId: recipe,
       overrides: overrides as Record<string, unknown>,
       graphRequest: null, presetRequest: null, cameraRequest: null,
-      followRequest: null, previewRequest: null,
+      followRequest: null, previewRequest: null, trackRequest: null,
       note: discarded,
       ...(discarded ? { stagedOpsJson: null } : {}) });
   };
@@ -1673,6 +1943,116 @@ export function AssistantPanel() {
                     plan complete — an enabled follow on an enabled
                     camera renders in export; preview draws without
                     applying it
+                  </p>
+                )}
+              </div>
+            )}
+            {/* AVEP-4-I1 — ordered tracking plan: create → ops →
+                run/retrack commit as separate governed commands,
+                strictly in order, each with its own preview → Apply.
+                The run step queues a job only — the proposal applies
+                from the Tracking panel, never auto-committed. */}
+            {session.trackRequest && (
+              <div className="mt-2 rounded border border-line/60 bg-panel/50 p-2"
+                data-testid="assistant-track-plan">
+                <p className="text-muted">
+                  {session.trackRequest.label}
+                </p>
+                <ol className="mt-1 space-y-0.5 text-muted">
+                  {session.trackRequest.stepLabels.map((l, i) => (
+                    <li key={i}
+                      data-testid={`assistant-track-step-${i}`}
+                      className={i === session.trackRequest!.stepIndex
+                        ? "text-fg" : i < session.trackRequest!.stepIndex
+                          ? "text-faint line-through" : "text-faint"}>
+                      {i + 1}. {l}
+                      {i < session.trackRequest!.stepIndex
+                        ? " — committed" : ""}
+                    </li>
+                  ))}
+                </ol>
+                {session.trackRequest.stepIndex <
+                  session.trackRequest.stepLabels.length ? (
+                  <>
+                    {clip &&
+                      clip.id !== session.trackRequest.clipId ? (
+                      <p className="mt-1 text-amber-300"
+                        data-testid="assistant-track-stale">
+                        this plan was staged for clip{" "}
+                        {session.trackRequest.clipId} — the selected
+                        clip changed; it is never retargeted silently.
+                        Reselect that clip to continue, or cancel.
+                      </p>
+                    ) : (
+                    <>
+                    {trackStepProposal && (
+                      <div className="mt-1.5 rounded border border-amber/50 bg-amber/5 p-1.5"
+                        data-testid="assistant-track-step-preview">
+                        <p className="text-amber-200">
+                          {trackStepProposal.summary}
+                        </p>
+                        {(trackStepProposal.warnings ?? [])
+                          .map((w, i) => (
+                            <p key={i} className="mt-0.5 text-amber-300">
+                              {w}</p>
+                          ))}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex gap-1">
+                      {trackStepProposal ? (
+                        <button disabled={busy}
+                          onClick={applyTrackStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-track-step-apply">
+                          Apply step {session.trackRequest.stepIndex + 1}
+                        </button>
+                      ) : (
+                        <button disabled={busy}
+                          onClick={previewTrackStep}
+                          className="rounded bg-action px-2.5 py-1 text-ink disabled:opacity-40"
+                          data-testid="assistant-track-step-preview-btn">
+                          Preview step {
+                            session.trackRequest.stepIndex + 1} — {
+                            session.trackRequest.stepLabels[
+                              session.trackRequest.stepIndex]}
+                        </button>
+                      )}
+                      {trackStepProposal && (
+                        <button disabled={busy}
+                          onClick={() => setTrackStepProposal(null)}
+                          className="rounded border border-line px-2.5 py-1 text-muted">
+                          Back
+                        </button>
+                      )}
+                    </div>
+                    </>
+                    )}
+                    <div className="mt-1 flex items-center gap-2">
+                      <button disabled={busy}
+                        onClick={cancelTrackPlan}
+                        className="rounded border border-line px-2 py-0.5
+                          text-faint hover:text-red-300
+                          disabled:opacity-40"
+                        data-testid="assistant-track-cancel">
+                        Cancel plan
+                      </button>
+                      {session.trackRequest.stepIndex > 0 && (
+                        <span className="text-faint"
+                          data-testid="assistant-track-partial">
+                          partial —{" "}
+                          {session.trackRequest.stepIndex} of{" "}
+                          {session.trackRequest.stepLabels.length}{" "}
+                          steps committed
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-1 text-teal"
+                    data-testid="assistant-track-done">
+                    plan complete — the track's state is governed;
+                    engine rows only become durable when its proposal
+                    is applied in the Tracking panel
                   </p>
                 )}
               </div>

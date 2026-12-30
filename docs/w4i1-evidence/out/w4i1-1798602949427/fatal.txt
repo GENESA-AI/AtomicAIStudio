@@ -1,0 +1,2 @@
+Error: animation page never mounted
+    at main (C:\Projects\atomic-ai-studio\AtomicAIStudio-w4i1\scripts\cdp-w4i1-track.cjs:356:25)

@@ -36,6 +36,7 @@ from app.adapters.ops import (
 )
 from app.adapters.preview_render import PreviewRenderAdapter
 from app.adapters.timeline_export import TimelineExportAdapter
+from app.adapters.track_run import TrackRunAdapter
 
 
 class AdapterRegistry:
@@ -111,6 +112,8 @@ class AdapterRegistry:
                 TimelineExportAdapter,
                 # P-4 — preview-lane rendered-segment renderer.
                 PreviewRenderAdapter,
+                # AVEP-4-I1 — track-lane automatic tracking runs.
+                TrackRunAdapter,
             ):
                 self.register(cls(session_factory, storage, settings))
         if session_factory is not None:

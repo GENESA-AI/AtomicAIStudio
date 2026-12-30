@@ -16,6 +16,10 @@ vi.mock("../../../api/client", () => ({
   apiFetch: (...a: unknown[]) => apiFetch(...a),
   listSpatialPaths: () => Promise.resolve([]),
   listCameras: () => Promise.resolve([]),
+  /* AVEP-4-I1 — the TrackPanel's library + probe reads (empty:
+   * no tracking rows staged in these tests). */
+  listTracks: () => Promise.resolve([]),
+  listAssetVersions: () => Promise.resolve([]),
 }));
 vi.mock("../../../api/commands", () => ({
   commitCommand: (...a: unknown[]) => commitCommand(...a),
