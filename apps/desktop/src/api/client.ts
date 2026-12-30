@@ -117,6 +117,64 @@ export async function followEvalAt(
     `/follow-eval?frame=${frame}`);
 }
 
+/** AVEP-4-I1 — an asset's version rows; the current version's
+ * media_json.probe carries source dims/fps tracking binds against. */
+export async function listAssetVersions(
+  projectId: string, assetId: string,
+): Promise<import("./types").AssetVersion[]> {
+  return apiFetch(
+    `/api/projects/${projectId}/assets/${assetId}/versions`);
+}
+
+/** AVEP-4-I1 — the project's tracked-target library
+ * (atomic-track/v1 rows, bounded per project). Mutations go through
+ * the governed track.* commands only. */
+export async function listTracks(
+  projectId: string,
+): Promise<import("./types").TrackingTrackRow[]> {
+  return apiFetch(`/api/projects/${projectId}/tracks`);
+}
+
+export async function getTrack(
+  projectId: string, trackId: string,
+): Promise<import("./types").TrackingTrackRow> {
+  return apiFetch(`/api/projects/${projectId}/tracks/${trackId}`);
+}
+
+/** Read-only evaluation at one SOURCE frame — the authoritative
+ * stored row, else policy-derived interpolation, else an explicit
+ * unavailable answer. Never a fabricated measurement. */
+export async function trackEvalAt(
+  projectId: string, trackId: string, frame: number,
+): Promise<import("./types").TrackEvalOut> {
+  return apiFetch(
+    `/api/projects/${projectId}/tracks/${trackId}/eval?frame=${frame}`);
+}
+
+/** Bounded read-only evaluation over [from, to) source frames
+ * (≤1440 rows per call). */
+export async function trackEvalRange(
+  projectId: string, trackId: string,
+  fromFrame: number, toFrame: number,
+): Promise<import("./types").TrackEvalRangeOut> {
+  return apiFetch(
+    `/api/projects/${projectId}/tracks/${trackId}/eval-range` +
+    `?from=${fromFrame}&to=${toFrame}`);
+}
+
+/** Source→timeline→canvas mapping for one source frame on a
+ * clip-bound track — exact Fraction mapping + letterbox fit; null
+ * answers for ungoverned cases, never approximate coordinates. */
+export async function trackMapAt(
+  projectId: string, trackId: string, frame: number,
+  canvasW?: number, canvasH?: number,
+): Promise<import("./types").TrackMapOut> {
+  const c = canvasW != null && canvasH != null
+    ? `&canvas_w=${canvasW}&canvas_h=${canvasH}` : "";
+  return apiFetch(
+    `/api/projects/${projectId}/tracks/${trackId}/map?frame=${frame}${c}`);
+}
+
 /** B-3c — backend-authoritative LoRA resolution preview. Read-only:
  * nothing is queued, written, staged, or executed; the result is
  * advisory and a real generation re-validates against current state. */

@@ -173,6 +173,36 @@ export interface AssistantSession {
     /** the clip context the plan was pinned to (the follow target). */
     clipId: string;
   } | null;
+  /** AVEP-4-I1 — resolved tracking request: the ORDERED plan of
+   * governed track.* commands produced by the bounded track
+   * grammar — create → ops → run/retrack, each step previewing +
+   * committing separately, strictly in order; the ops/run steps'
+   * track id resolves after create commits. */
+  trackRequest: {
+    label: string;
+    /** staged trk.* ops for the track.ops step. */
+    ops: Record<string, unknown>[];
+    stepLabels: string[];
+    /** governed command per step — parallels stepLabels exactly. */
+    stepCommands: string[];
+    /** track.create payload when the plan creates (null = existing). */
+    create: Record<string, unknown> | null;
+    /** run/retrack params for the final step (null = no job step). */
+    run: { fromFrame: number; toFrame: number;
+           direction: "forward" | "backward" | "both";
+           retrack: boolean } | null;
+    /** index of the next uncommitted step (0..stepLabels.length). */
+    stepIndex: number;
+    /** track id produced by the create step (null = existing row). */
+    createdTrackId: string | null;
+    /** existing track targeted by ops/run (no create step). */
+    targetTrackId: string | null;
+    /** pinned source geometry captured at interpret time. */
+    source: { assetId: string; w: number; h: number;
+              frames: number } | null;
+    /** the clip context the plan was pinned to. */
+    clipId: string;
+  } | null;
   /** AVEP-P4 — resolved preview-render request: the bounded
    * preview.preview grammar's plan — a governed
    * timeline.preview.render or timeline.preview.clear command pinned
@@ -202,6 +232,7 @@ export const EMPTY_ASSISTANT_SESSION: AssistantSession = {
   recipeId: null, prompt: "", overrides: {}, stagedOpsJson: null,
   graphRequest: null, presetRequest: null, spatialRequest: null,
   cameraRequest: null, followRequest: null, previewRequest: null,
+  trackRequest: null,
   note: null,
 };
 

@@ -20,6 +20,10 @@ vi.mock("../../../api/client", () => ({
   listCameras: () => listCamerasMock(),
   /* AVEP-3-I4 — the follow library (empty: no follow rows staged). */
   listCameraFollows: () => Promise.resolve([]),
+  /* AVEP-4-I1 — the track library + source probe (empty / stubbed:
+   * no tracking rows staged in these tests). */
+  listTracks: () => Promise.resolve([]),
+  listAssetVersions: () => Promise.resolve([]),
 }));
 vi.mock("../../../api/commands", () => ({
   commitCommand: (...a: unknown[]) => commitCommand(...a),

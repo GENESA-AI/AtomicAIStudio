@@ -28,6 +28,7 @@ import { AnimOpsPanel } from "./AnimOpsPanel";
 import { PresetLibrary } from "./PresetLibrary";
 import { SpatialPanel } from "./SpatialPanel";
 import { CameraPanel } from "./CameraPanel";
+import { TrackPanel } from "./TrackPanel";
 import { TransformInspector } from "./TransformInspector";
 import { PreviewPlayer } from "../preview/PreviewPlayer";
 
@@ -830,6 +831,15 @@ function ClipAnimator({ clip, detail, clipLocal, evaluated, selKey,
           camera renders in export; preview draws without applying
           it — surfaced, never hidden. */}
       <CameraPanel clip={clip} detail={detail} clipLocal={clipLocal}
+        busy={busy} onChanged={onChanged} />
+
+      {/* AVEP-4-I1 — canonical governed tracking: atomic-track/v1
+          targets on the clip's pinned source, tracked offline by a
+          lane-serialized job whose proposal is committed only by an
+          explicit results-apply. Corrections are user authority; the
+          evaluation shown is authoring evaluation, never rendered
+          output. */}
+      <TrackPanel clip={clip} detail={detail} clipLocal={clipLocal}
         busy={busy} onChanged={onChanged} />
 
       {selChan && selKeyData && (
