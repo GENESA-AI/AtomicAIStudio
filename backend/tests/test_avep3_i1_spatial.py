@@ -838,9 +838,10 @@ def test_clip_move_preserves_binding(client):
 
 def test_migration_downgrade_scope(settings):
     """R04 — alembic downgrade head→0033 drops ONLY the I1/I2 spatial
-    tables, the I3 camera tables, the I4 camera_follows table and
-    the P-4 preview_segments table (declared lossy: spatial/camera/
-    follow/preview-segment state cannot be represented in the
+    tables, the I3 camera tables, the I4 camera_follows table,
+    the P-4 preview_segments table and the AVEP-4-I1 tracking
+    tables (declared lossy: spatial/camera/follow/preview-segment/
+    tracking state cannot be represented in the
     predecessor schema); pre-existing tables and data survive;
     re-upgrade restores the spatial + camera + follow + preview-
     segment schema."""
@@ -856,7 +857,10 @@ def test_migration_downgrade_scope(settings):
     before = set(sa.inspect(engine).get_table_names())
     added = {"spatial_paths", "spatial_bindings", "spatial_templates",
              "cameras", "camera_assignments", "camera_follows",
-             "preview_segments"}
+             "preview_segments",
+             # AVEP-4-I1 — 0039's tracking tables are likewise dropped
+             # by a downgrade below head (declared lossy).
+             "tracking_tracks", "tracking_observations"}
     assert added <= before
     cfg = Config()
     cfg.set_main_option("script_location",

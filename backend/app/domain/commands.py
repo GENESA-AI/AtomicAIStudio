@@ -11,6 +11,7 @@ preview.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from typing import Any
@@ -182,6 +183,13 @@ SUPPORTED_COMMANDS = {
     "camerafollow.create", "camerafollow.update",
     "camerafollow.duplicate", "camerafollow.delete",
     "camerafollow.ops",
+    # AVEP-4-I1 — canonical tracking foundation: project-entity
+    # tracked targets on pinned video sources (own revision trail),
+    # governed corrections + durable tracking jobs + governed results
+    # application.
+    "track.create", "track.update", "track.duplicate",
+    "track.delete", "track.ops",
+    "track.run", "track.retrack", "track.results.apply",
     # C5-B — durable FFmpeg render of a pinned EDL
     "timeline.export",
     # P-4 — bounded rendered preview segment (durable job) + governed
@@ -239,6 +247,14 @@ CAMERAFOLLOW_COMMANDS = {
     "camerafollow.create", "camerafollow.update",
     "camerafollow.duplicate", "camerafollow.delete",
     "camerafollow.ops"}
+# AVEP-4-I1 — project-entity tracking commands (own revision trail —
+# the same class as the camera/follow libraries; the op list inside
+# track.ops is the bounded transactional batch for multi-correction,
+# enable and mark edits).
+TRACK_COMMANDS = {
+    "track.create", "track.update", "track.duplicate",
+    "track.delete", "track.ops",
+    "track.run", "track.retrack", "track.results.apply"}
 GENERATION_COMMANDS = {"generate.image.mock", "generate.image",
                        "generate.image.persistent", "generate.video",
                        "generate.text.cloud", "generate.image.cloud",
@@ -344,6 +360,9 @@ JOB_COMMANDS = {
     "timeline.export": "ops.timeline.export",
     # P-4 — preview-lane rendered segment (i5render/v1 bounded window).
     "timeline.preview.render": "ops.preview.render",
+    # AVEP-4-I1 — dedicated track-lane automatic tracking jobs.
+    "track.run": "ops.track.run",
+    "track.retrack": "ops.track.run",
 }
 
 # Commands that can be safely undone (jobs/compute can never be unspent).
@@ -376,6 +395,12 @@ UNDOABLE = {
     "entity.assets.link", "entity.assets.unlink",
     "entity.assets.reorder", "entity.assets.update",
     "refset.create", "refset.update", "refset.delete",
+    # AVEP-4-I1 — track mutations reverse from bounded before-
+    # snapshots of the affected observation rows; run/retrack (jobs)
+    # and create/duplicate/delete are not undoable (accepted compute
+    # cannot be unspent; identity lifecycle is irreversible — same
+    # rule as keyframes and cameras).
+    "track.update", "track.ops", "track.results.apply",
 }
 
 PROJECT_FORMAT_FIELDS = ("kind", "aspect_ratio", "width", "height", "fps_num", "fps_den", "style")
@@ -725,6 +750,19 @@ def _summary(command_type: str, payload: dict) -> str:
             return (f"Apply {len(payload.get('operations') or [])} "
                     "follow edits")
         return f"{op.capitalize()} camera follow"
+    if command_type.startswith("track."):
+        # AVEP-4-I1 — tracking entity mutations
+        op = command_type.split(".", 1)[1]
+        if op == "ops":
+            return (f"Apply {len(payload.get('operations') or [])} "
+                    "track edits")
+        if op == "run":
+            return "Run automatic tracking"
+        if op == "retrack":
+            return "Re-track a bounded interval"
+        if op == "results.apply":
+            return "Apply tracking results"
+        return f"{op.replace('.', ' ').capitalize()} track"
     return command_type
 
 
@@ -2536,6 +2574,8 @@ def _validate(session: Session, project: Project, command_type: str, payload: di
         _validate_camera(session, project, command_type, payload)
     if command_type.startswith("camerafollow."):
         _validate_camerafollow(session, project, command_type, payload)
+    if command_type.startswith("track."):
+        _validate_track(session, project, command_type, payload)
     return warnings
 
 
@@ -2821,6 +2861,236 @@ def _validate_camerafollow(session: Session, project: Project,
                                 payload.get("operations"))
         except cfs.FollowStoreError as exc:
             raise CommandError(422, str(exc)) from exc
+
+
+def _validate_track(session: Session, project: Project,
+                    command_type: str, payload: dict) -> None:
+    """AVEP-4-I1 — shape + existence + revision pin + run admission
+    for the governed tracking surface. Contract deep validation and
+    op staging run inside tracking_store so preview surfaces the
+    identical refusal."""
+    from app.domain import tracking as T
+    from app.domain import tracking_store as ts
+    allowed = {
+        "track.create": {"kind", "source_asset_id", "clip_id",
+                         "timeline_id", "anchor", "method", "name",
+                         "enabled"},
+        "track.update": {"track_id", "method", "name", "enabled",
+                         "expected_track_revision"},
+        "track.duplicate": {"track_id", "name"},
+        "track.delete": {"track_id", "expected_track_revision"},
+        "track.ops": {"track_id", "expected_track_revision",
+                      "operations"},
+        "track.run": {"track_ids", "from_frame", "to_frame",
+                      "direction", "expected_revisions"},
+        "track.retrack": {"track_id", "from_frame", "to_frame",
+                          "direction", "expected_track_revision"},
+        "track.results.apply": {"track_id", "job_id",
+                                "expected_track_revision",
+                                "proposal_sha256"},
+    }[command_type]
+    extra = set(payload) - allowed
+    if extra:
+        raise CommandError(
+            422, f"unknown payload field(s) on {command_type}: "
+                 + ", ".join(sorted(extra)))
+    if command_type == "track.create":
+        if payload.get("kind") not in T.TRACK_KINDS:
+            raise CommandError(
+                422, "kind must be one of " + ", ".join(T.TRACK_KINDS))
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        if payload.get("method") is not None:
+            try:
+                T.validate_method(payload["method"])
+            except T.TrackError as exc:
+                raise CommandError(422, str(exc)) from exc
+        # Source/clip/anchor resolution runs at commit too — preview
+        # must surface the identical refusal, so resolve here.
+        try:
+            _asset, source, _c, _t = ts._resolve_source(
+                session, project.id,
+                str(payload.get("source_asset_id") or ""),
+                payload.get("clip_id"), payload.get("timeline_id"))
+            anchor = payload.get("anchor")
+            if not isinstance(anchor, dict) \
+                    or anchor.get("frame") is None:
+                ts._fail("anchor must be {frame, point|rect} — the "
+                         "tracking identity is undefined without it")
+            T._int(anchor.get("frame"), "anchor.frame", 0,
+                   source["frames"])
+            T.geometry_of(payload["kind"], anchor,
+                          source["width"], source["height"])
+            from app.db.models import TrackingTrack
+            count = session.execute(
+                select(func.count(TrackingTrack.id)).where(
+                    TrackingTrack.project_id == project.id)).scalar()
+            if int(count or 0) >= T.MAX_TRACKS_PER_PROJECT:
+                ts._fail(f"at most {T.MAX_TRACKS_PER_PROJECT} tracks "
+                         "per project — archive an existing track "
+                         "before creating another")
+        except (ts.TrackStoreError, T.TrackError) as exc:
+            raise CommandError(422, str(exc)) from exc
+        return
+    if command_type == "track.run":
+        ids = payload.get("track_ids")
+        if not isinstance(ids, list) or not ids:
+            raise CommandError(422, "track_ids must be a non-empty list")
+        if len(ids) > T.MAX_TARGETS_PER_JOB:
+            raise CommandError(
+                422, f"at most {T.MAX_TARGETS_PER_JOB} targets per "
+                     f"tracking job (got {len(ids)})")
+        _validate_track_run(session, project, payload, ids)
+        return
+    try:
+        row = ts._track_row(session, project.id,
+                            str(payload.get("track_id") or ""))
+    except KeyError:
+        raise CommandError(
+            404, "track not found in this project") from None
+    pin = payload.get("expected_track_revision")
+    if pin is not None:
+        if not isinstance(pin, int) or isinstance(pin, bool):
+            raise CommandError(
+                422, "expected_track_revision must be an integer")
+        if pin != row.revision:
+            raise CommandError(
+                422, "track revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+    if command_type == "track.retrack":
+        if payload.get("from_frame") is None \
+                or payload.get("to_frame") is None:
+            raise CommandError(
+                422, "retrack needs an explicit from_frame/to_frame "
+                     "interval — bounding the recompute is mandatory")
+        _validate_track_run(session, project, payload, [row.id])
+        return
+    if command_type == "track.update":
+        if payload.get("method") is not None:
+            try:
+                T.validate_method(payload["method"])
+            except T.TrackError as exc:
+                raise CommandError(422, str(exc)) from exc
+        if payload.get("enabled") is not None and not isinstance(
+                payload["enabled"], bool):
+            raise CommandError(422, "enabled must be a boolean")
+        if (payload.get("method") is None and payload.get("name") is None
+                and payload.get("enabled") is None):
+            raise CommandError(422, "nothing to update")
+    if command_type == "track.ops":
+        try:
+            ts.plan_track_ops(session, row, payload.get("operations"))
+        except ts.TrackStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+    if command_type == "track.results.apply":
+        if not payload.get("job_id"):
+            raise CommandError(422, "job_id is required")
+        # The identical refusal matrix apply_track_results runs —
+        # preview surfaces stale/malformed proposals before approval.
+        try:
+            ts._precheck_apply(session, row,
+                               str(payload["job_id"]),
+                               payload.get("proposal_sha256"))
+        except ts.TrackStoreError as exc:
+            raise CommandError(422, str(exc)) from exc
+
+
+def _validate_track_run(session: Session, project: Project,
+                        payload: dict, track_ids: list[str]) -> None:
+    """Shared admission for track.run/track.retrack — the same
+    refusal matrix the job applies, at approval time: interval shape
+    + bounds, per-track existence/revision pins, common-source rule,
+    aggregate in-flight bound."""
+    from app.domain import tracking as T
+    from app.domain import tracking_store as ts
+    rows = []
+    src_asset = None
+    for tid in track_ids:
+        try:
+            r = ts._track_row(session, project.id, str(tid or ""))
+        except KeyError:
+            raise CommandError(
+                404, f"track '{tid}' not found in this project"
+            ) from None
+        if src_asset is None:
+            src_asset = r.source_asset_id
+        elif r.source_asset_id != src_asset:
+            raise CommandError(
+                422, "a tracking job's targets must share one pinned "
+                     "source — multi-source runs split into separate "
+                     "jobs")
+        rows.append(r)
+    pins = payload.get("expected_revisions")
+    if pins is not None:
+        if not isinstance(pins, dict):
+            raise CommandError(
+                422, "expected_revisions must be {track_id: revision}")
+        for r in rows:
+            want = pins.get(r.id)
+            if want is not None and want != r.revision:
+                raise CommandError(
+                    422, f"track '{r.id}' revision conflict: expected "
+                         f"{want}, current {r.revision} — refresh and "
+                         "re-preview")
+    direction = payload.get("direction")
+    if direction is None:
+        direction = 0
+    if direction not in (0, 1, -1, "both", "forward", "backward"):
+        raise CommandError(
+            422, "direction must be both|forward|backward "
+                 "(or 0|1|-1)")
+    first = rows[0]
+    meta = ts._spec_meta(first)
+    src = meta.get("source") or {}
+    sframes = int(src.get("frames") or 0)
+    anchor = meta.get("anchor") or {}
+    af = anchor.get("frame")
+    aframe = int(af) if af is not None else -1
+    ff, tf = payload.get("from_frame"), payload.get("to_frame")
+    if ff is None and tf is None:
+        # Whole-source run from the anchor outward — the declared
+        # interval becomes [0, frames]; the job tracks
+        # forward-then-backward from the anchor.
+        ff, tf = 0, sframes
+    try:
+        f0 = T._int(ff, "from_frame", 0, sframes)
+        f1 = T._int(tf, "to_frame", 0, sframes)
+    except T.TrackError as exc:
+        raise CommandError(422, str(exc)) from exc
+    if f1 <= f0:
+        raise CommandError(422, "to_frame must be greater than "
+                                "from_frame")
+    if f1 - f0 > T.MAX_JOB_FRAMES:
+        raise CommandError(
+            422, f"a tracking interval covers at most "
+                 f"{T.MAX_JOB_FRAMES} frames — request a smaller "
+                 "interval")
+    fwd = direction in (0, 1, "both", "forward")
+    bwd = direction in (0, -1, "both", "backward")
+    if fwd and not (f0 <= aframe < f1):
+        raise CommandError(
+            422, "forward tracking needs the anchor inside "
+                 "[from_frame, to_frame)")
+    if bwd and not (f0 <= aframe <= f1):
+        raise CommandError(
+            422, "backward tracking needs the anchor inside "
+                 "[from_frame, to_frame]")
+    # Aggregate in-flight bound — the same pattern preview.render
+    # uses for its queued/work bounds.
+    from app.db.models import GenerationJob
+    in_flight = len(session.execute(
+        select(GenerationJob.id).where(
+            GenerationJob.project_id == project.id,
+            GenerationJob.adapter_id == "ops.track.run",
+            GenerationJob.status.in_(
+                ("queued", "running", "pending")))).scalars().all())
+    if in_flight >= T.MAX_QUEUED_TRACK_JOBS:
+        raise CommandError(
+            409, f"{in_flight} tracking jobs already queued/running "
+                 f"— the per-project bound is "
+                 f"{T.MAX_QUEUED_TRACK_JOBS}")
 
 
 def _validate_anim_preset(session: Session, project: Project,
@@ -4452,6 +4722,17 @@ def preview(session: Session, project: Project, *, command_type: str, payload: d
                 session, _frow, command_type, payload)
         except CommandError:
             pass
+    if command_type.startswith("track."):
+        # AVEP-4-I1 — the approval pins the resolved track document
+        # (revision + contract state) so a commit on a stale library
+        # view refuses; track.ops previews the staged op effects;
+        # track.run/retrack surface the same admission state the job
+        # binds.
+        try:
+            out["resolved_track"] = _track_resolved_state(
+                session, project, command_type, payload)
+        except CommandError:
+            pass
     if command_type.startswith("keyframe.") \
             and command_type != "keyframe.create":
         # A3 — the approval pins keyframe state (revision + gen-relevant
@@ -4920,6 +5201,7 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
         session, project.id, clone.id, _path_idmap)
     session.flush()
     _all_clip_map: dict[str, str] = {}   # AVEP-3-I4 — follow targets
+    _tl_idmap: dict[str, str] = {}       # AVEP-4-I1 — track bindings
 
     for tl in session.execute(
         select(Timeline).where(Timeline.project_id == project.id)
@@ -4930,6 +5212,7 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
             fps_den=tl.fps_den, status=tl.status)
         session.add(ntl)
         session.flush()
+        _tl_idmap[tl.id] = ntl.id
         tl_track_map: dict[str, str] = {}
         for tr in _tld.list_tracks(session, tl.id):
             ntr = TimelineTrack(
@@ -5012,6 +5295,13 @@ def _duplicate_project(session: Session, project: Project, new_name: str, comman
     from app.domain import camera_follow_store as _cfs
     _cfs.copy_project_follows(session, project.id, clone.id,
                               _cam_idmap, _all_clip_map, _path_idmap)
+    session.flush()
+
+    # AVEP-4-I1 — tracks copy under their remapped source assets;
+    # timeline/clip bindings remap through the cloned maps.
+    from app.domain import tracking_store as _ts
+    _ts.copy_project_tracks(session, project.id, clone.id,
+                            asset_map, _tl_idmap, _all_clip_map)
     session.flush()
 
     # AVEP-3-I2 — project-scoped durable spatial templates duplicate to
@@ -5297,6 +5587,151 @@ def _commit_camerafollow(session: Session, project: Project,
                 for e in effects]
     except cfs.FollowStoreError as exc:
         raise CommandError(422, str(exc)) from exc
+
+
+def _track_resolved_state(session: Session, project: Project,
+                          command_type: str, payload: dict) -> dict:
+    """Preview surface for track.* commands — the current track
+    document plus, for track.ops, the staged effects the identical
+    planner computes; for track.run/retrack, the resolved interval +
+    admission identity the job binds."""
+    from app.domain import tracking_store as ts
+    if command_type == "track.create":
+        try:
+            _, source, cid, tlid = ts._resolve_source(
+                session, project.id,
+                str(payload.get("source_asset_id") or ""),
+                payload.get("clip_id"), payload.get("timeline_id"))
+        except ts.TrackStoreError:
+            source, cid, tlid = None, None, None
+        return {"kind": payload.get("kind"), "source": source,
+                "clip_id": cid, "timeline_id": tlid,
+                "name": payload.get("name") or "",
+                "enabled": bool(payload.get("enabled", False))}
+    if command_type == "track.run":
+        ids = [str(t) for t in (payload.get("track_ids") or [])]
+        out = {"track_ids": [], "interval": None}
+        for tid in ids:
+            try:
+                r = ts._track_row(session, project.id, tid)
+                out["track_ids"].append(
+                    {"id": r.id, "revision": r.revision,
+                     "kind": r.kind, "name": r.name})
+            except KeyError:
+                pass
+        if out["track_ids"]:
+            r0 = ts._track_row(session, project.id, ids[0])
+            src = (ts._spec_meta(r0).get("source") or {})
+            ff = payload.get("from_frame")
+            tf = payload.get("to_frame")
+            out["interval"] = {
+                "from_frame": (0 if ff is None else ff),
+                "to_frame": (int(src.get("frames") or 0)
+                             if tf is None else tf)}
+        return out
+    row = ts._track_row(session, project.id,
+                        str(payload.get("track_id") or ""))
+    out = ts.track_state(session, row)
+    if command_type == "track.ops":
+        try:
+            plan = ts.plan_track_ops(session, row,
+                                     payload.get("operations"))
+            out["operations"] = plan["effects"]
+        except ts.TrackStoreError:
+            pass  # _validate_track already ran the same planner
+    if command_type == "track.retrack":
+        out["retrack_interval"] = {
+            "from_frame": payload.get("from_frame"),
+            "to_frame": payload.get("to_frame"),
+            "direction": payload.get("direction", 1)}
+    if command_type == "track.results.apply":
+        out["apply_job_id"] = payload.get("job_id")
+        try:
+            prop = ts._precheck_apply(
+                session, row, str(payload.get("job_id") or ""),
+                payload.get("proposal_sha256"))
+            out["apply_preview"] = {
+                "proposal_sha256": prop.get("proposal_sha256"),
+                "interval": prop.get("interval"),
+                "rows": len(prop.get("observations") or [])}
+        except ts.TrackStoreError:
+            pass
+    return out
+
+
+def _commit_track(session: Session, project: Project,
+                  command: CreativeCommand, command_type: str,
+                  payload: dict, audit: dict) -> None:
+    """AVEP-4-I1 — governed tracking mutations inside the same
+    command transaction; failure rolls everything back."""
+    from app.domain import tracking_store as ts
+    try:
+        if command_type == "track.create":
+            row = ts.create_track(
+                session, project.id,
+                kind=str(payload.get("kind") or "point"),
+                source_asset_id=str(
+                    payload.get("source_asset_id") or ""),
+                anchor=payload.get("anchor"),
+                clip_id=payload.get("clip_id"),
+                timeline_id=payload.get("timeline_id"),
+                method=payload.get("method"),
+                name=str(payload.get("name") or ""),
+                enabled=payload.get("enabled", False),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["after"]["track"] = ts.track_state(session, row)
+            return
+        row = ts._track_row(session, project.id,
+                            str(payload.get("track_id") or ""))
+        pin = payload.get("expected_track_revision")
+        if pin is not None and pin != row.revision:
+            raise CommandError(
+                422, "track revision conflict: expected "
+                     f"{pin}, current {row.revision} — refresh and "
+                     "re-preview")
+        if command_type == "track.update":
+            audit["before"]["track"] = ts.track_state(session, row)
+            out = ts.track_state(session, ts.update_track(
+                session, row, method=payload.get("method"),
+                name=payload.get("name"),
+                enabled=payload.get("enabled"),
+                command_id=command.id,
+                summary=_summary(command_type, payload)))
+            audit["after"]["track"] = out
+        elif command_type == "track.duplicate":
+            dup = ts.duplicate_track(
+                session, row, name=payload.get("name"),
+                command_id=command.id)
+            audit["after"]["track"] = ts.track_state(session, dup)
+        elif command_type == "track.delete":
+            ts.delete_track(session, row)
+            audit["after"]["track"] = {"deleted": row.id}
+        elif command_type == "track.results.apply":
+            audit["before"]["track"] = ts.track_state(session, row)
+            applied, before_rows = ts.apply_track_results(
+                session, row, job_id=str(payload.get("job_id") or ""),
+                expected_track_revision=pin,
+                proposal_sha256=payload.get("proposal_sha256"),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["before"]["track_obs"] = before_rows
+            audit["after"]["track"] = ts.track_state(session, row)
+            audit["after"]["track_apply"] = applied
+        else:  # track.ops
+            audit["before"]["track"] = ts.track_state(session, row)
+            effects, before_rows = ts.commit_track_ops(
+                session, row, payload.get("operations"),
+                command_id=command.id,
+                summary=_summary(command_type, payload))
+            audit["before"]["track_obs"] = before_rows
+            audit["after"]["track"] = ts.track_state(session, row)
+            audit["after"]["track_ops"] = effects
+    except ts.TrackStoreError as exc:
+        raise CommandError(422, str(exc)) from exc
+    except KeyError as exc:
+        raise CommandError(404, "track not found in this project"
+                           ) from exc
 
 
 def _inspect_reference_image(session: Session, asset_id: str, storage) -> None:
@@ -6806,6 +7241,10 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
         # (the assignments' RESTRICT camera FK).
         from app.domain import camera_store as _cs
         _cs.delete_project_cameras(session, project.id)
+        # AVEP-4-I1 — same discipline for tracks + observations (the
+        # track's RESTRICT source-asset FK).
+        from app.domain import tracking_store as _ts
+        _ts.delete_project_tracks(session, project.id)
         # Hard delete: FK cascades remove child rows; blobs are immutable
         # and may still be referenced by duplicates/links — only
         # unreferenced files are unlinked.
@@ -7038,6 +7477,14 @@ def commit(session: Session, project: Project, *, command_type: str, payload: di
     elif command_type.startswith("camerafollow."):
         _commit_camerafollow(session, project, command, command_type,
                              payload, audit)
+
+    elif command_type.startswith("track.") and command_type not in (
+            "track.run", "track.retrack"):
+        # AVEP-4-I1 — track.run/retrack enqueue durable jobs (the
+        # JOB_COMMANDS branch owns them); everything else mutates
+        # synchronously inside this transaction.
+        _commit_track(session, project, command, command_type,
+                      payload, audit)
 
     elif command_type.startswith("camera."):
         _commit_camera(session, project, command, command_type,
@@ -7633,6 +8080,8 @@ def _job_kind(command_type: str) -> str:
         "backup.restore": "restore",
         "timeline.export": "export",
         "timeline.preview.render": "preview",
+        "track.run": "track",
+        "track.retrack": "track",
     }[command_type]
 
 
@@ -7829,6 +8278,85 @@ def _job_request(session: Session, project: Project, command_type: str,
                 422, "preview render request exceeds the "
                      f"{pvd.MAX_REQUEST_BYTES}-byte bound — "
                      "split the interval")
+        return req
+    if command_type in ("track.run", "track.retrack"):
+        # AVEP-4-I1 — the request embeds the committed track state at
+        # commit (execution truth, never preview echoes): per-track
+        # base revision + anchor + method, the bounded interval, the
+        # common pinned source and a versioned run contract whose
+        # sha is the job's staleness/identity fingerprint.
+        from app.domain import tracking as T
+        from app.domain import tracking_store as ts
+        if command_type == "track.retrack":
+            track_ids = [str(payload.get("track_id") or "")]
+        else:
+            track_ids = [str(t) for t in payload.get("track_ids") or []]
+        rows = []
+        for tid in track_ids:
+            try:
+                rows.append(ts._track_row(session, project.id, tid))
+            except KeyError:
+                raise CommandError(
+                    404, f"track '{tid}' not found in this project"
+                ) from None
+        first = rows[0]
+        src = ts._spec_meta(first).get("source") or {}
+        sframes = int(src.get("frames") or 0)
+        ff, tf = payload.get("from_frame"), payload.get("to_frame")
+        f0 = 0 if ff is None else int(ff)
+        f1 = sframes if tf is None else int(tf)
+        direction = payload.get("direction")
+        if direction is None:
+            direction = 0
+        direction = (0 if direction in (0, "both")
+                     else 1 if direction in (1, "forward")
+                     else -1 if direction in (-1, "backward")
+                     else direction)
+        targets = []
+        for r in rows:
+            meta = ts._spec_meta(r)
+            anchor = meta.get("anchor") or {}
+            if anchor.get("frame") is None:
+                raise CommandError(
+                    422, f"track '{r.id}' has no anchor — an "
+                         "automatic run needs an initialization "
+                         "frame")
+            targets.append({
+                "track_id": r.id, "kind": r.kind,
+                "base_revision": r.revision,
+                "anchor": anchor,
+                "method": meta.get("method") or T.default_method()})
+        contract = {
+            "schema": "atomic-track-run/v1",
+            "project_id": project.id,
+            "source": src,
+            "interval": {"from_frame": f0, "to_frame": f1},
+            "direction": direction,
+            "targets": [
+                {"track_id": t["track_id"], "kind": t["kind"],
+                 "base_revision": t["base_revision"],
+                 "anchor": t["anchor"], "method": t["method"]}
+                for t in targets],
+        }
+        req.update({
+            "track_ids": track_ids,
+            "track_id": first.id,
+            "source": src,
+            "source_asset_id": first.source_asset_id,
+            "interval": {"from_frame": f0, "to_frame": f1},
+            "direction": direction,
+            "targets": targets,
+            "retrack": command_type == "track.retrack",
+            "contract": contract,
+            "fingerprint": hashlib.sha256(
+                T.canonical_json(contract).encode("utf-8")
+            ).hexdigest(),
+        })
+        if len(json.dumps(req, default=str).encode("utf-8")) \
+                > T.MAX_JOB_PAYLOAD_BYTES:
+            raise CommandError(
+                422, "tracking request exceeds the "
+                     f"{T.MAX_JOB_PAYLOAD_BYTES}-byte bound")
         return req
     if command_type == "asset.proxy.generate":
         # P-3 — the versioned contract and derivation fingerprint are
@@ -8509,6 +9037,8 @@ def undo(session: Session, project: Project, *, command_id: str) -> CreativeComm
                                           "keyframe.", "clip.",
                                           "dialogue.", "assembly.")):
         _undo_storyboard(session, project, command, before, after)
+    elif command.command_type.startswith("track."):
+        _undo_track(session, project, command, before, after)
     else:
         parts = _entity_parts(command.command_type)
         if parts:
@@ -8544,6 +9074,44 @@ def undo(session: Session, project: Project, *, command_id: str) -> CreativeComm
         )
     )
     return command
+
+
+def _undo_track(session: Session, project: Project,
+                command: CreativeCommand, before: dict,
+                after: dict) -> None:
+    """AVEP-4-I1 — reverse track mutations from their audit records:
+    the committed track metadata + the bounded observation snapshot
+    restore exactly (new rows die, deleted rows return)."""
+    from app.domain import tracking_store as ts
+    tid = (before.get("track") or {}).get("id") \
+        or (after.get("track") or {}).get("id")
+    if not tid:
+        return
+    try:
+        row = ts._track_row(session, project.id, tid)
+    except KeyError:
+        return  # the track itself is gone — nothing to restore
+    bstate = before.get("track") or {}
+    bdoc = bstate.get("doc") or {}
+    meta = ts._spec_meta(row)
+    if bdoc.get("method") is not None:
+        meta["method"] = bdoc["method"]
+    if bdoc.get("anchor") is not None:
+        meta["anchor"] = bdoc["anchor"]
+    if bdoc.get("source") is not None:
+        meta["source"] = bdoc["source"]
+    row.spec_json = ts._spec_text(meta)
+    if "enabled" in bstate:
+        row.enabled = bool(bstate["enabled"])
+    if "name" in bstate:
+        row.name = bstate["name"]
+    if before.get("track_obs") is not None:
+        ts.restore_track_rows(session, row, before["track_obs"])
+    row.revision += 1
+    row.updated_at = utcnow()
+    session.flush()
+    ts._write_track_revision(session, row, command_id=command.id,
+                             summary="Undo")
 
 
 def _undo_storyboard(session: Session, project: Project, command: CreativeCommand,

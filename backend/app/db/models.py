@@ -1604,6 +1604,70 @@ class CameraAssignment(Base):
                                        name="uq_camera_assignment"),)
 
 
+class TrackingTrack(Base):
+    """AVEP-4-I1 — canonical tracked target (``atomic-track/v1``).
+
+    One row = one tracked target bound to a pinned source asset: the
+    contract metadata (kind/method/anchor/source geometry) lives in
+    ``spec_json``; per-frame state lives in ``tracking_observations``
+    (CASCADE — observations die with their track). ``source_asset_id``
+    is RESTRICT so a tracked asset cannot be deleted out from under
+    its measurements; ``timeline_id``/``clip_id`` are optional
+    associations (SET NULL/CASCADE — clip deletion never rewrites
+    source-frame observations, it just drops the association).
+    Row-level ``enabled`` is the master switch (created disabled —
+    governed enable is a separate op); own revision counter +
+    ``entity_revisions`` trail (entity_type 'tracking_track')."""
+
+    __tablename__ = "tracking_tracks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    timeline_id: Mapped[str | None] = mapped_column(ForeignKey("timelines.id", ondelete="SET NULL"), nullable=True, index=True)
+    clip_id: Mapped[str | None] = mapped_column(ForeignKey("timeline_clips.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), index=True)
+    contract: Mapped[str] = mapped_column(String(30), default="atomic-track/v1")
+    kind: Mapped[str] = mapped_column(String(10), default="point")  # point | rect
+    name: Mapped[str] = mapped_column(String(120), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    spec_json: Mapped[str] = mapped_column(Text, default="{}")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    observations: Mapped[list["TrackingObservation"]] = relationship(
+        cascade="all, delete-orphan")
+
+
+class TrackingObservation(Base):
+    """AVEP-4-I1 — one per-frame observation row for a tracked target.
+
+    ``frame`` is the absolute SOURCE-frame index (never timeline or
+    wall time); ``kind`` is the explicit observation vocabulary
+    (observed/corrected/interpolated/predicted/occluded/lost/
+    unavailable); ``geom_json`` carries the source-pixel geometry
+    (point or rect) or a hint for absent positions; ``provenance_json``
+    records auto/manual/derived origin (+job_id/correction linkage).
+    At most one row per (track, frame, kind) — a manual corrected row
+    coexists with the automatic row it supersedes and wins at eval."""
+
+    __tablename__ = "tracking_observations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    track_id: Mapped[str] = mapped_column(ForeignKey("tracking_tracks.id", ondelete="CASCADE"), index=True)
+    frame: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(14))
+    visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geom_json: Mapped[str] = mapped_column(Text, default="{}")
+    provenance_json: Mapped[str] = mapped_column(Text, default="{}")
+    correction_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("track_id", "frame", "kind",
+                                       name="uq_track_obs"),)
+
+
 class DiscoveryRoot(Base):
     """U-3 — a user-approved directory the model scanner may enumerate.
 
