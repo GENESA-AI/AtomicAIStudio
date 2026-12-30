@@ -264,11 +264,11 @@ export class PreviewCoordinator {
     this.nativeDriftTicks.clear();
   }
 
-  private makeSegSource(rowId: string): SegmentFrameSource
-      | NativeSegmentFrameSource {
+  private makeSegSource(rowId: string, forceNative = false)
+      : SegmentFrameSource | NativeSegmentFrameSource {
     const row = this.segments.find((r) => r.id === rowId);
     if (!row) throw new Error(`segment row ${rowId} is no longer listed`);
-    if (this.nativeMode === "prefer") {
+    if (this.nativeMode === "prefer" || forceNative) {
       return new NativeSegmentFrameSource(
         this.projectId, row.timeline_id, row.id,
         row.segment_sha256, row.start_frame, row.fps_num, row.fps_den,
@@ -1174,6 +1174,43 @@ export class PreviewCoordinator {
           }
         }
       }
+      /* P6-NQ — segment starvation escalation under assist: the same
+       * drift signature as clip ops — a playing segment element that
+       * presents 'painted' while its decode position sits far off the
+       * clocked frame escalates to verified native segment delivery
+       * (sticky); the starved element is released. */
+      if (this.nativeMode === "assist"
+          && src instanceof SegmentFrameSource) {
+        const el = src.element();
+        const posS = (n - seg.start_frame)
+          * seg.fps_den / seg.fps_num;
+        const driftS = el ? Math.abs(el.currentTime - posS) : 0;
+        const key = `seg:${seg.id}`;
+        const starved = el != null && !el.seeking
+          && driftS > PreviewCoordinator.NATIVE_DRIFT_S;
+        if (starved) {
+          const t = (this.nativeDriftTicks.get(key) ?? 0) + 1;
+          this.nativeDriftTicks.set(key, t);
+          if (t >= PreviewCoordinator.NATIVE_DRIFT_TICKS) {
+            try {
+              const nat = this.makeSegSource(seg.id, true);
+              this.diagnostics.push(
+                `segment ${seg.id.slice(-6)} starved `
+                + `${driftS.toFixed(2)}s off the clock — escalating `
+                + "to verified native delivery");
+              this.hooks.onDiagnostics?.(this.diagnostics);
+              this.segSources.remove(seg.id);
+              this.segSources.put(seg.id, nat);
+              this.segDrawable = null;
+              if (el) try { el.pause(); } catch { /* best effort */ }
+            } catch { /* row gone — next tick re-decides */ }
+            this.nativeDriftTicks.delete(key);
+            return null;
+          }
+        } else {
+          this.nativeDriftTicks.delete(key);
+        }
+      }
       /* A held paint across a decode gap is not a fresh presentation
        * of n — report the element's actual presented index, never the
        * requested one, and claim nothing when the paint was held. */
@@ -1243,8 +1280,8 @@ export class PreviewCoordinator {
           this.nativeDriftTicks.delete(op.clipId);
           continue;
         }
-        const d = this.drawables.get(op.clipId);
-        const el = d?.draw instanceof HTMLVideoElement ? d.draw : null;
+        const s = this.source(op.clipId);
+        const el = s instanceof VideoFrameSource ? s.element() : null;
         const clip = clipById.get(op.clipId);
         const map = clip ? sourceMapping(clip, detail, n) : null;
         const driftS = el && map

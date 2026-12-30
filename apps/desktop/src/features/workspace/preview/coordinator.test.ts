@@ -30,6 +30,11 @@ const st = vi.hoisted(() => ({
 vi.mock("./frameSource", async (importOriginal) => {
   const m = await importOriginal<typeof import("./frameSource")>();
   class FakeVideo {
+    /* P6-NQ — injectable element surface for the starvation-drift
+     * tests: a plain object suffices (the drift check only reads
+     * currentTime/seeking and calls pause() defensively). */
+    el: { currentTime: number; seeking?: boolean;
+          paused?: boolean } | null = null;
     constructor(
       readonly projectId: string, readonly assetId: string,
       readonly fpsNum: number, readonly fpsDen: number,
@@ -47,7 +52,7 @@ vi.mock("./frameSource", async (importOriginal) => {
     }
     warm(t: number) { st.warmed.push(["video", this.assetId, t]); }
     current() { return { draw: {} as CanvasImageSource, w: 640, h: 360 }; }
-    element() { return null; }
+    element() { return this.el; }
     paintProbe() { return st.probe; }
     dispose() { st.disposed++; }
   }
@@ -864,10 +869,6 @@ describe("P6-NQ — assist starvation escalation", () => {
   const poolOf = (c: PreviewCoordinator) =>
     (c as unknown as {
       pool: { peek(id: string): unknown } }).pool;
-  const drawablesOf = (c: PreviewCoordinator) =>
-    (c as unknown as {
-      drawables: Map<string, { draw: CanvasImageSource;
-        w: number; h: number } | null> }).drawables;
 
   it("an unverified element result escalates to verified native "
     + "delivery and displaces the pooled element source", async () => {
@@ -892,12 +893,11 @@ describe("P6-NQ — assist starvation escalation", () => {
     await c.attach(ctx, DETAIL(), "p");
     c.setNativeMode("assist");
     expect(await c.requestFrame(5)).toBe(5);
-    // Bound drawable is a 'painted' element ~10s off its required
-    // position — the starvation signature the luma probe cannot see.
-    const el = document.createElement("video");
-    Object.defineProperty(el, "currentTime",
-      { value: 10, configurable: true });
-    drawablesOf(c).set("c0", { draw: el, w: 640, h: 360 });
+    // The pooled element is ~10s off its required position — the
+    // starvation signature the luma probe cannot see.
+    const src = poolOf(c).peek("c0") as {
+      el: { currentTime: number } | null };
+    src.el = { currentTime: 10 };
     for (let i = 0; i < 5; i++) c.repaintPresented(5);
     expect(poolOf(c).peek("c0")).not.toBeInstanceOf(NativeFrameSource);
     c.repaintPresented(5);               // 6th drifted tick — escalate
@@ -912,10 +912,9 @@ describe("P6-NQ — assist starvation escalation", () => {
     await c.attach(ctx, DETAIL(), "p");
     c.setNativeMode("assist");
     expect(await c.requestFrame(5)).toBe(5);
-    const el = document.createElement("video");
-    Object.defineProperty(el, "currentTime",
-      { value: 5.5 / 24, configurable: true }); // exactly on seekS
-    drawablesOf(c).set("c0", { draw: el, w: 640, h: 360 });
+    const src = poolOf(c).peek("c0") as {
+      el: { currentTime: number } | null };
+    src.el = { currentTime: 5.5 / 24 };   // exactly on seekS
     for (let i = 0; i < 8; i++) c.repaintPresented(5);
     expect(poolOf(c).peek("c0"))
       .not.toBeInstanceOf(NativeFrameSource);
