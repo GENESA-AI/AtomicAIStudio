@@ -1063,6 +1063,12 @@ export class PreviewCoordinator {
           /* put() refuses to displace a pooled source — the starved
            * element must be removed first or the native source is
            * disposed on the spot and the escalation silently no-ops. */
+          const why = !res.ok ? "failed"
+            : res.verified === false ? "unverified" : "blank";
+          this.diagnostics.push(
+            `clip ${op.clipId.slice(-6)} element ${why}`
+            + " — escalating to verified native delivery");
+          this.hooks.onDiagnostics?.(this.diagnostics);
           this.pool.remove(op.clipId);
           this.pool.put(op.clipId, nat);
           try {
@@ -1280,7 +1286,9 @@ export class PreviewCoordinator {
           this.nativeDriftTicks.delete(op.clipId);
           continue;
         }
-        const s = this.source(op.clipId);
+        /* pool.peek, not source() — rep-gating must not hide a
+         * starved wrong-tier element from the drift check. */
+        const s = this.pool.peek(op.clipId);
         const el = s instanceof VideoFrameSource ? s.element() : null;
         const clip = clipById.get(op.clipId);
         const map = clip ? sourceMapping(clip, detail, n) : null;
